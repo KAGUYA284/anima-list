@@ -10,7 +10,7 @@ export function renderFormPage(anime) {
     const isEdit = !!anime;
     const data = anime || {
         title: '',
-        totalEpisodes: 12,
+        totalEpisodes: 0,
         currentEpisode: 0,
         status: 'watching',
         rating: 0,
@@ -72,7 +72,7 @@ export function renderFormPage(anime) {
                         class="form-input"
                         id="formTotal"
                         min="1"
-                        value="${data.totalEpisodes}"
+                        max="10000" placeholder="待定" value="${data.totalEpisodes || ''}"
                     >
                 </div>
                 <div class="form-group">
@@ -89,6 +89,7 @@ export function renderFormPage(anime) {
             </div>
 
             <div class="form-group">
+                <label class="beta-check"><input id="unknownTime" type="checkbox" checked> 补录多集时，未知观看时间留空</label>
                 <label class="form-label">观看状态</label>
                 <div class="status-grid">
                     ${Object.entries(STATUS_CONFIG).filter(([s]) => s !== 'want' && s !== 'completed').map(([status, config]) => `
@@ -163,6 +164,21 @@ export function renderFormPage(anime) {
                 </div>
             </div>
 
+            <details class="detail-section" open>
+                <summary>整理和计划</summary>
+                ${[['tags','个人标签'],['folders','收藏夹'],['aliases','其他译名']].map(([key,label]) => `
+                    <label class="beta-field">${label}<input class="form-input" id="edit-${key}" placeholder="多个内容用逗号分隔" value="${escHtml((data[key] || []).join('，'))}"></label>`).join('')}
+                <div class="beta-row"><label>标签颜色 <input type="color" id="tagColor" value="${data.tagColor || '#db4562'}"></label>
+                <label>补番计划 <input type="date" id="planDate" value="${data.planDate || ''}"></label></div>
+                <label class="beta-field">系列名称<input class="form-input" id="series" placeholder="相同名称的作品归为同一系列" value="${escHtml(data.series)}"></label>
+            </details>
+            <details class="detail-section">
+                <summary>放送修正与资料锁定</summary>
+                <label class="beta-field">休播日期（按放送日，后续集数顺延）<input class="form-input" id="skipDates" placeholder="2026-10-08，2026-10-15" value="${escHtml((data.skipDates || []).join('，'))}"></label>
+                <p class="settings-hint">手改后自动锁定。取消勾选并保存，再更新资料即可恢复自动获取。</p>
+                <div class="beta-row">${Object.entries({ title:'名称',totalEpisodes:'总集数',airDate:'放送日期',updateWeekDay:'星期',updateTime:'时间' }).map(([key,label]) => `<label><input type="checkbox" data-lock="${key}" ${data.locks?.includes(key) ? 'checked' : ''}> ${label}</label>`).join('')}</div>
+                <button id="unlockAll" class="btn btn-secondary">全部恢复自动获取</button>
+            </details>
             <div class="form-group">
                 <label class="form-label">评分</label>
                 <div class="rating-stars" id="formRating">

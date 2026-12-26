@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadOperationBackups, saveOperationBackup } from '../www/js/backups.js';
-import { addAnime, clearAnimeList, deleteAnime, getAnimeById, restoreLocalBackup, setRenderer, setState, state, undoDeletedAnime, updateAnime } from '../www/js/store.js';
+import { DELETE_UNDO_MS, dismissDeletion, addAnime, clearAnimeList, deleteAnime, getAnimeById, restoreLocalBackup, setRenderer, setState, state, undoDeletedAnime, updateAnime } from '../www/js/store.js';
 
 function isolatedStorage(run) {
     const previous = { storage: globalThis.localStorage, window: globalThis.window, state };
@@ -64,4 +64,27 @@ test('progress increases stamp only newly watched episodes and preserve previous
     updateAnime(id, { currentEpisode: 3 });
     updateAnime(id, { currentEpisode: 4 });
     assert.equal(getAnimeById(id).episodeNotes[4].watchedAt, timestamp);
+}));
+test('routine uploads rotate separately from three important pre-operation backups',()=>isolatedStorage(()=>{
+    for(let i=1;i<=3;i++) saveOperationBackup([{title:'操作'+i}],'重要'+i);
+    for(let i=1;i<=5;i++) saveOperationBackup([{title:'同步'+i}],'日常'+i,true);
+    const entries=loadOperationBackups();
+    assert.deepEqual(entries.filter(x=>!x.routine).map(x=>x.reason),['重要3','重要2','重要1']);
+    assert.deepEqual(entries.filter(x=>x.routine).map(x=>x.reason),['日常5','日常4','日常3']);
+}));
+test('删除撤销在三秒时到期，主动关闭会立即失效',()=>isolatedStorage(events=>{
+    assert.equal(DELETE_UNDO_MS,3000);
+    const now = Date.now;
+    let clock = now();
+    Date.now = () => clock;
+    try {
+        for (const action of ['close','restore','expire']) {
+            addAnime({title:action});
+            deleteAnime(state.animeList.at(-1).id);
+            const {token} = events.filter(e => e.type === 'anime-deleted').at(-1).detail;
+            if (action === 'close') dismissDeletion(token);
+            clock += action === 'expire' ? 3000 : 2999;
+            assert.equal(undoDeletedAnime(token),action === 'restore');
+        }
+    } finally { Date.now = now; }
 }));

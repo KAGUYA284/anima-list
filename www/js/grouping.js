@@ -4,6 +4,10 @@
 // 无 DOM / 无副作用，便于 Node 单元测试。
 // ============================================================
 
+import { QUARTER_ORDER } from './constants.js';
+import { findMatch } from './identity.js';
+import { generateId } from './utils.js';
+import { broadcast } from './broadcast.js';
 import { classifySeason } from './core.js';
 
 function toLocalDateString(date) {
@@ -34,7 +38,8 @@ function normalizeNow(now) {
  */
 export function getAnimeGroup(anime, now = new Date()) {
     const currentDate = normalizeNow(now);
-    const airDate = anime.airDate || '';
+    const quarter = /^(\d{4})(01|04|07|10):/.exec(anime.yucKey || '');
+    const airDate = anime.airDate || (quarter ? quarter[1] + '-' + quarter[2] + '-01' : '');
 
     if (anime.type === 'binge') {
         if (anime.status === 'watching') {
@@ -53,9 +58,8 @@ export function getAnimeGroup(anime, now = new Date()) {
     const premiere = parseLocalDate(airDate);
     if (!premiere) return classifySeason('', 'chasing');
 
-    const lastEpisode = new Date(premiere);
-    const totalEpisodes = Math.max(1, Number(anime.totalEpisodes) || 1);
-    lastEpisode.setDate(lastEpisode.getDate() + (totalEpisodes - 1) * 7);
+    if (!anime.airDate) return classifySeason(airDate, 'chasing');
+    const lastEpisode = broadcast(anime, currentDate).final || currentDate;
 
     const activeDate = currentDate < premiere
         ? premiere
@@ -73,6 +77,14 @@ export function buildGroups(animeList, now = new Date()) {
         groups[year][quarter].push(anime);
     });
     return groups;
+}
+
+/** 与番剧库的年/季分组一致，忽略“未分类”。 */
+export function latestLibraryQuarter(records, now = new Date()) {
+    const groups = buildGroups(records, now);
+    const year = Object.keys(groups).filter(key => /^\d{4}$/.test(key)).sort().at(-1);
+    const quarter = year && QUARTER_ORDER.find(q => q && groups[year][q]?.length);
+    return quarter ? { label:year + '年' + quarter + '季', records:groups[year][quarter] } : null;
 }
 
 /** 根据 map 筛选数据 */
@@ -101,15 +113,10 @@ export function mergeImport(localList, importedRecords, mode = 'use-import') {
     const appliedRecords = [];
     let addedCount = 0;
     let matchedCount = 0;
-    const titleKey = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('zh-CN');
-    for (const imported of importedRecords) {
-        let index = merged.findIndex(item => item.id && item.id === imported.id);
-        if (index < 0 && imported.bgmId) index = merged.findIndex(item => String(item.bgmId || '') === String(imported.bgmId));
-        if (index < 0) index = merged.findIndex(item => (
-            (!item.bgmId || !imported.bgmId || String(item.bgmId) === String(imported.bgmId))
-            && titleKey(item.title) === titleKey(imported.title)
-        ));
+    for (let imported of importedRecords) {
+        const index = merged.indexOf(findMatch(merged, imported));
         if (index < 0) {
+            if (imported.id && merged.some(r => r.id === imported.id)) imported = { ...imported, id: generateId() };
             merged.push(imported);
             appliedRecords.push(imported);
             addedCount += 1;
@@ -121,12 +128,18 @@ export function mergeImport(localList, importedRecords, mode = 'use-import') {
         let next;
         if (mode === 'keep-local') {
             next = { ...local };
-            for (const field of ['bgmId', 'titleJp', 'yucKey', 'airDate', 'updateWeekDay', 'updateTime', 'updatePeriod']) {
-                if (!next[field] && imported[field]) next[field] = imported[field];
+            for (const field of ['bgmId', 'titleJp', 'yucKey', 'biliSeasonId', 'airDate', 'updateWeekDay', 'updateTime', 'updatePeriod']) {
+                if (!next.locks?.includes(field) && !next[field] && imported[field]) next[field] = imported[field];
+            }
+            if (!next.totalEpisodes && !next.locks?.includes('totalEpisodes') && imported.totalEpisodes) {
+                next.totalEpisodes = Math.max(imported.totalEpisodes, next.currentEpisode || 0, ...Object.keys(next.episodeNotes || {}).map(Number));
             }
             const localMeta = local.metadata || {};
             const remoteMeta = imported.metadata || {};
             next.metadata = { ...remoteMeta, ...localMeta, staff: { ...remoteMeta.staff, ...localMeta.staff } };
+            for (const field of ['actors','related','aliases']) {
+                if (!localMeta[field]?.length && remoteMeta[field]?.length) next.metadata[field] = remoteMeta[field];
+            }
             for (const field of ['summary', 'coverUrl', 'thumbnailUrl', 'updatedAt', 'bangumiUpdatedAt', 'yucUpdatedAt']) {
                 if (!localMeta[field] && remoteMeta[field]) next.metadata[field] = remoteMeta[field];
             }

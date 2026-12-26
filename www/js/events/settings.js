@@ -2,25 +2,65 @@
 // 事件处理 · 设置页 - Anime Tracker
 // ============================================================
 
-import { clearAnimeList, replaceAnimeList, restoreLocalBackup, setState, state, updateSettings } from '../store.js';
+import { clearAnimeList, restoreLocalBackup, setState, state, updateSettings } from '../store.js';
 import { SYNC_PASSWORD_MAX_LENGTH, SYNC_PASSWORD_MIN_LENGTH } from '../constants.js';
 import { showToast } from '../utils.js';
-import { buildExportFilter } from './io.js';
+import { readOperationBackup, loadManualBackups } from '../backups.js';
+import { resolveMerge } from '../sync-service.js';
+import { compareLibraries } from '../sync-merge.js';
+import { checkRelease } from '../updates.js';
+import { doExportFile, buildExportFilter } from './io.js';
 import { shouldRenderSyncConflictPanel } from '../sync-core.js';
-import { applyRefreshedMetadata, refreshAnimeMetadataList } from '../metadata-refresh.js';
+import { metadataStatus, startMetadataJob } from '../metadata-job.js';
 import { openUserGuide } from '../user-guide.js';
 import {
+    getStoredUser, manualBusy, saveManualArchive, restoreManualArchive,
     getSyncStatus, initializeCloud, login, logout, register, resolveConflict, restoreFromCloud, syncNow,
 } from '../sync-service.js';
 
+import { renderBackupRows, renderOrderRows } from '../renderer/settings.js';
+import { detailOrder } from '../detail-order.js';
+
 /** 绑定设置页事件 */
 export function attachSettingsEvents() {
+    const rows = document.getElementById('detailOrder');
+    const saveOrder = order => {
+        updateSettings({ detailOrder: order }, { render: false });
+        rows.innerHTML = renderOrderRows();
+    };
+    rows.onclick = e => {
+        const button = e.target.closest('[data-move]');
+        if (!button || button.disabled) return;
+        const order = detailOrder(state.settings.detailOrder);
+        const i = order.indexOf(button.closest('li').dataset.section);
+        const j = i + Number(button.dataset.move);
+        [order[i], order[j]] = [order[j], order[i]];
+        saveOrder(order);
+        const moved = rows.children[j];
+        const next = moved.querySelector('[data-move="' + button.dataset.move + '"]');
+        (next.disabled ? moved.querySelector('button:enabled') : next).focus();
+    };
+    document.getElementById('resetDetailOrder').onclick = () => saveOrder(detailOrder());
+    document.querySelectorAll('[data-home]').forEach(el => el.onclick = () => updateSettings({homePage:el.dataset.home}));
+    document.getElementById('checkUpdate').onclick = () => checkRelease(document.getElementById('releaseHint'));
+    const alerts = document.getElementById('desktopAlerts');
+    if (alerts) alerts.onclick = async () => {
+        if (!state.settings.desktopAlerts && (!window.Notification || await Notification.requestPermission() !== 'granted')) return showToast('请在系统设置中允许通知');
+        updateSettings({desktopAlerts:!state.settings.desktopAlerts});
+    };
+
+    document.getElementById('applyMerge')?.addEventListener('click',async () => {
+        const choices = [...document.querySelectorAll('[data-merge]')].map(el => [el.dataset.merge,el.value]);
+        if (choices.some(([,v])=>!v)) return showToast('请先选完所有冲突项');
+        try { await resolveMerge(Object.fromEntries(choices)); showToast('两端修改已合并'); }
+        catch (error) { showToast(error.message); }
+    });
     document.getElementById('openUserGuideBtn')?.addEventListener('click', () => openUserGuide());
     if (window.__animaSyncSettingsHandler) window.removeEventListener('sync-state-changed', window.__animaSyncSettingsHandler);
     window.__animaSyncSettingsHandler = event => {
         if (state.currentPage !== 'settings') return;
         const phase = event.detail?.phase || 'idle';
-        if (phase === 'protected' || shouldRenderSyncConflictPanel(phase, document.getElementById('syncConflictPanel'))) {
+        if (phase === 'protected' || phase === 'conflict' || shouldRenderSyncConflictPanel(phase, document.getElementById('syncConflictPanel'))) {
             setState({});
             return;
         }
@@ -30,8 +70,7 @@ export function attachSettingsEvents() {
             status.className = `sync-status sync-status-${phase}`;
         }
         const busy = phase === 'syncing';
-        const syncButton = document.getElementById('syncNowBtn');
-        if (syncButton) syncButton.disabled = busy || !state.animeList.length || event.detail?.protection === 'remote';
+        updateManualControls();
         const initializeButton = document.getElementById('syncInitializeBtn');
         if (initializeButton) initializeButton.disabled = busy || !state.animeList.length;
         const restoreButton = document.getElementById('syncRestoreBtn');
@@ -106,12 +145,19 @@ export function attachSettingsEvents() {
             if (key === 'startupToday' || key === 'startupYesterday') updateSettings({ [key]: button.dataset.enabled === 'true' });
         });
     });
-    document.querySelectorAll('[data-restore-backup]').forEach(button => {
-        button.addEventListener('click', () => {
-            if (!confirm('恢复这份自动备份将替换当前番剧列表，并保留一份恢复前备份，确定继续吗？')) return;
-            if (restoreLocalBackup(button.dataset.restoreBackup)) showToast('已恢复自动备份');
-            else showToast('备份恢复失败，当前数据已保留');
-        });
+    document.querySelector('.settings-page').addEventListener('click',event => {
+        const button = event.target.closest('[data-restore-backup],[data-download-backup]');
+        if (!button) return;
+        const owner = getStoredUser()?.id;
+        const id = button.dataset.restoreBackup || button.dataset.downloadBackup;
+        const records = readOperationBackup(id, owner);
+        if (!records) return showToast('存档已更新，请重新进入设置');
+        if (button.dataset.downloadBackup) return void doExportFile(records);
+        const preview = compareLibraries(null,state.animeList,records).differences;
+        const changes = preview.slice(0,10).map(d => d.title + ' · ' + (d.field === '单端记录' ? (d.left ? '移除' : '新增') : d.field));
+        if (!confirm('恢复后共 ' + records.length + ' 部，差异 ' + preview.length + ' 项。将保存恢复前备份，确定替换吗？\n' + changes.join('\n'))) return;
+        if (restoreLocalBackup(id,owner)) showToast('已恢复存档');
+        else showToast('存档恢复失败，当前数据已保留');
     });
 
     // 导出按钮
@@ -140,30 +186,24 @@ export function attachSettingsEvents() {
         });
     }
 
-    document.getElementById('refreshAnimeMetadataBtn')?.addEventListener('click', async event => {
-        if (!state.animeList.length) return;
-        const button = event.currentTarget;
-        const initial = [...state.animeList];
-        button.disabled = true;
-        button.textContent = `更新中 0/${initial.length}`;
-        try {
-            const result = await refreshAnimeMetadataList(initial, {
-                onProgress: (completed, total) => {
-                    if (document.contains(button)) button.textContent = `更新中 ${completed}/${total}`;
-                },
-            });
-            const refreshedById = new Map(result.records.map(record => [record.id, record]));
-            const latest = state.animeList.map(record => applyRefreshedMetadata(record, refreshedById.get(record.id)));
-            if (!replaceAnimeList(latest)) throw new Error('更新结果无法保存到本地');
-            const failure = result.failedCount ? `，${result.failedCount} 部更新失败` : '';
-            setTimeout(() => showToast(`番剧信息更新完成：${result.updatedCount} 部有变化${failure}`), 0);
-        } catch (error) {
-            showToast(error.message || '番剧信息更新失败');
-            if (document.contains(button)) {
-                button.disabled = false;
-                button.textContent = '更新全部';
-            }
-        }
+    const scope = document.getElementById('latestQuarterOnly');
+    scope.onchange = () => {
+        updateSettings({latestQuarterOnly:scope.checked}, {render:false});
+        document.getElementById('refreshAnimeMetadataBtn').textContent = scope.checked ? '更新本季' : '更新全部';
+    };
+    if (window.__animaMetadataHandler) window.removeEventListener('metadata-progress',window.__animaMetadataHandler);
+    window.__animaMetadataHandler = () => {
+        const progress = document.getElementById('metadataProgress');
+        if (!progress) return;
+        const {busy,text} = metadataStatus();
+        progress.textContent = text;
+        scope.disabled = busy;
+        document.querySelectorAll('[data-metadata-job]').forEach(btn => { btn.disabled = busy || !state.animeList.length; });
+    };
+    window.addEventListener('metadata-progress',window.__animaMetadataHandler);
+    window.__animaMetadataHandler();
+    document.querySelectorAll('[data-metadata-job]').forEach(button => {
+        button.onclick = () => startMetadataJob(button.dataset.metadataJob).then(message => showToast(message));
     });
 
     document.getElementById('clearAnimeListBtn')?.addEventListener('click', () => {
@@ -199,17 +239,36 @@ export function attachSettingsEvents() {
         await logout();
         setState({});
     });
-    document.getElementById('syncNowBtn')?.addEventListener('click', async event => {
-        if (!state.animeList.length) { showToast('本地番剧列表为空，暂不可同步'); return; }
-        const button = event.currentTarget;
-        button.disabled = true;
-        try {
-            const result = await syncNow();
-            showToast(result?.action === 'blocked-empty-remote' ? '云端数据为空，不可同步' : '同步完成');
+    function updateManualControls() {
+        const saving = manualBusy();
+        const busy = saving || getSyncStatus().phase === 'syncing';
+        for (const id of ['syncNowBtn','manualRestoreBtn','syncLogoutBtn']) {
+            const control = document.getElementById(id);
+            if (control) control.disabled = id === 'syncLogoutBtn' ? saving : busy || (id === 'syncNowBtn' && !state.animeList.length);
         }
-        catch (error) { if (error.name !== 'SyncConflictError') showToast(error.message); }
-        finally { if (document.contains(button)) button.disabled = false; }
-    });
+    }
+    async function manualAction(restore) {
+        const describe = remote => new Date(remote.serverUpdatedAt).toLocaleString('zh-CN') + ' · ' + remote.snapshot.records.length + ' 部';
+        const status = document.getElementById('manualStatus');
+        status.textContent = restore ? '正在读取云端手动存档…' : '正在保存手动存档…';
+        let message;
+        try {
+            const action = restore
+                ? restoreManualArchive(remote => confirm(`恢复手动存档（${describe(remote)}）？当前记录会先备份，恢复结果将参与自动同步。`))
+                : saveManualArchive(remote => confirm(`本机手动存档已保存。是否替换云端手动存档（${describe(remote)}）？取消会保留原云端存档。`));
+            updateManualControls();
+            const result = await action;
+            message = restore ? (result ? '已恢复云端手动存档' : '已取消恢复') : result.message;
+        } catch (error) { message = error.message; }
+        updateManualControls();
+        const rows = document.getElementById('manualBackups');
+        if (rows) rows.innerHTML = renderBackupRows(loadManualBackups(getStoredUser()?.id), true);
+        const note = document.getElementById('manualStatus');
+        if (note) note.textContent = message;
+        showToast(message, {duration:4000});
+    }
+    document.getElementById('syncNowBtn')?.addEventListener('click', () => manualAction(false));
+    document.getElementById('manualRestoreBtn')?.addEventListener('click', () => manualAction(true));
     document.getElementById('syncInitializeBtn')?.addEventListener('click', async event => {
         if (!confirm(`将当前 ${state.animeList.length} 部番剧上传到空白云端，确定初始化吗？云端已有记录时会停止。`)) return;
         const button = event.currentTarget;

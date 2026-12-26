@@ -2,6 +2,7 @@ import {
     COLLAPSE_KEY, DATA_VERSION_KEY, LAST_UPDATED_KEY, LEGACY_SYNC_DATA_KEY,
     LOCAL_DIRTY_KEY, SCHEMA_VERSION, SETTINGS_KEY, STORAGE_KEY,
 } from './constants.js';
+import { writeLibrary } from './vault.js';
 import { normalizeStoredRecords } from './data.js';
 
 function readJson(key, fallback) {
@@ -30,9 +31,15 @@ export function loadFromStorage() {
 }
 
 export function saveToStorage(data, { markDirty = true } = {}) {
-    if (!writeJson(STORAGE_KEY, data)) return false;
-    // 同步方案要求保留的兼容键；主应用仍使用原键，避免升级后丢失既有数据。
-    writeJson(LEGACY_SYNC_DATA_KEY, data);
+    try {
+        if (!writeLibrary(data)) {
+            if (!writeJson(STORAGE_KEY, data)) return false;
+            writeJson(LEGACY_SYNC_DATA_KEY, data);
+        }
+    } catch (error) {
+        globalThis.window?.dispatchEvent?.(new CustomEvent('storage-error', {detail:{error}}));
+        return false;
+    }
     localStorage.setItem(DATA_VERSION_KEY, String(SCHEMA_VERSION));
     if (markDirty) {
         localStorage.setItem(LOCAL_DIRTY_KEY, 'true');

@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyRefreshedMetadata, mergeRemoteAnimeMetadata } from '../www/js/metadata-refresh.js';
+import { mainEpisodeCount } from '../www/js/core.js';
+import { fillMissingAnimeFields } from '../www/js/import-enrichment.js';
+import { buildSeasonalAnime } from '../www/js/seasonal-import.js';
+
+test('正片话数不含 SP、OP、ED，未知时不把预告数当正片', () => {
+    const subject = {id:328609, name_cn:'孤独摇滚！', eps:12, total_episodes:16};
+    assert.equal(buildSeasonalAnime({},subject,'202210').totalEpisodes,12);
+    assert.equal(mainEpisodeCount({eps:0,total_episodes:3}),0);
+    assert.equal(mainEpisodeCount({infobox:[{key:'话数',value:'28'}],total_episodes:36}),28);
+    const original = localRecord({totalEpisodes:16});
+    assert.equal(fillMissingAnimeFields(original,{subject}).totalEpisodes,12);
+    assert.equal(mergeRemoteAnimeMetadata(original,{subject}).totalEpisodes,12);
+    assert.equal(mergeRemoteAnimeMetadata({...original,locks:['totalEpisodes']},{subject}).totalEpisodes,16);
+    assert.equal(mergeRemoteAnimeMetadata({...original,currentEpisode:14},{subject}).totalEpisodes,14);
+    assert.equal(mergeRemoteAnimeMetadata({...original,episodeNotes:{15:{note:'SP'}}},{subject}).totalEpisodes,15);
+});
 
 function localRecord(overrides = {}) {
     return {

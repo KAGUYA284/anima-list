@@ -76,19 +76,14 @@ function htmlLines(element) {
     return holder.textContent.split(/\n+/).map(cleanText).filter(Boolean);
 }
 
-function normalizeTitle(value) {
-    return String(value || '')
-        .normalize('NFKC')
-        .toLocaleLowerCase('zh-CN')
-        .replace(/(?:第\s*[\d一二三四五六七八九十]+\s*[季期]|season\s*\d+|part\.?\s*\d+)/gi, '')
-        .replace(/[\p{P}\p{S}\s]/gu, '');
-}
+import { titleKey as normalizeTitle } from './identity.js';
 
 function titleScore(left, right) {
     const a = normalizeTitle(left);
     const b = normalizeTitle(right);
     if (!a || !b) return 0;
     if (a === b) return 100;
+    if (/season\d+|part\d+/.test(a + b) && a.match(/(?:season|part)\d+/)?.[0] !== b.match(/(?:season|part)\d+/)?.[0]) return 0;
     if (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a))) return 82;
     if (a.length < 2 || b.length < 2) return 0;
     const grams = value => Array.from({ length: value.length - 1 }, (_, index) => value.slice(index, index + 2));

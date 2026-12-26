@@ -35,6 +35,24 @@ npx wrangler deploy
 
 生产迁移前先使用 D1 导出备份，在 development/staging 验证相同迁移与客户端同步流程，再对 production 执行。
 
+## 已有服务升级到 v1.4.0
+
+在 `cloudflare` 目录执行。沿用原数据库、域名和 JWT 密钥。先备份生产库，再迁移 D1，最后部署 Worker。仓库当前使用顶层生产配置和 `staging` 环境；以下数据库名按本机配置填写。
+
+```powershell
+npx wrangler d1 migrations apply anima-list-staging --remote --env staging
+npx wrangler deploy --env staging
+```
+
+预发布验证通过后，使用顶层生产配置：
+
+```powershell
+npx wrangler d1 migrations apply anima-list-production --remote
+npx wrangler deploy --env=""
+```
+
+迁移 `0002_manual_save.sql` 只新增 `user_manual_save` 表。原有 `/api/sync` 和 `user_sync` 继续负责自动同步。`GET /api/sync/manual` 和 `PUT /api/sync/manual` 读写当前账号的最新手动存档，使用独立修订号。手动存档为空时读取返回 revision 0，写入拒绝空列表。更新客户端后若仍使用旧 Worker，手动存档只保存在本机。
+
 ## 安全与同步约束
 
 - 密码为 PBKDF2-HMAC-SHA-256、每用户 16 字节随机盐、Cloudflare Workers 支持上限 100,000 次迭代、32 字节派生值。

@@ -3,10 +3,23 @@
 // ============================================================
 
 import { APP_VERSION, SYNC_PASSWORD_MAX_LENGTH, SYNC_PASSWORD_MIN_LENGTH } from '../constants.js';
+import { latestLibraryQuarter } from '../grouping.js';
 import { state } from '../store.js';
-import { getStoredUser, getSyncStatus } from '../sync-service.js';
+import { summarize } from '../sync-merge.js';
+import { conflictPreview, manualBusy, snapshotBytes, getStoredUser, getSyncStatus } from '../sync-service.js';
 import { escHtml } from '../utils.js';
-import { loadOperationBackups } from '../backups.js';
+import { loadManualBackups, loadOperationBackups } from '../backups.js';
+
+import { DETAIL_SECTIONS, detailOrder } from '../detail-order.js';
+
+export function renderOrderRows() {
+    const order = detailOrder(state.settings.detailOrder);
+    return order.map((key, i) => `<li data-section="${key}">
+        <span>${i+1}. ${DETAIL_SECTIONS[key]}</span>
+        <button type="button" data-move="-1" aria-label="上移${DETAIL_SECTIONS[key]}" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button type="button" data-move="1" aria-label="下移${DETAIL_SECTIONS[key]}" ${i === order.length-1 ? 'disabled' : ''}>↓</button>
+    </li>`).join('');
+}
 
 function formatSyncTime(value) {
     const timestamp = Number(value);
@@ -15,8 +28,18 @@ function formatSyncTime(value) {
     return Number.isNaN(date.getTime()) ? '暂无记录' : date.toLocaleString('zh-CN', { hour12: false });
 }
 
+export function renderBackupRows(backups, manual = false) {
+    return backups.map(backup => `<div class="backup-row">
+        <div><span>${backup.routine ? '日常同步 · ' : ''}${escHtml(backup.reason)}</span>
+        <small>${escHtml(formatSyncTime(Date.parse(backup.createdAt)))} · ${backup.backup.records.length} 部</small></div>
+        <button class="btn btn-secondary" data-download-backup="${escHtml(backup.id)}">导出</button>
+        <button class="btn btn-secondary" data-restore-backup="${escHtml(backup.id)}">恢复</button>
+    </div>`).join('') || `<p class="settings-hint">暂无${manual ? '本机手动存档' : '自动备份'}</p>`;
+}
+
 /** 渲染设置页 */
 export function renderSettingsPage() {
+    const latest = latestLibraryQuarter(state.animeList);
     const currentStyle = state.settings.listStyle;
     const isDark = state.settings.darkMode;
     const apiEndpoint = state.settings.apiEndpoint;
@@ -31,6 +54,7 @@ export function renderSettingsPage() {
     const syncUnavailableMessage = remoteSyncUnavailable ? '云端数据为空，不可同步' : '本地番剧列表为空，暂不可同步';
     const remoteSyncTime = formatSyncTime(syncStatus.conflict?.remote?.serverUpdatedAt);
     const backups = loadOperationBackups();
+    const busyManual = manualBusy();
     const syncBusy = syncStatus.phase === 'syncing';
     return `
         <header class="header">
@@ -46,6 +70,12 @@ export function renderSettingsPage() {
         <div class="settings-page">
             <div class="settings-section">
                 <h2 class="settings-section-title">列表显示</h2>
+                <div class="settings-row"><span class="settings-label">启动页面</span><div class="settings-toggle">
+                    <button class="toggle-btn ${state.settings.homePage !== 'today'?'active':''}" data-home="list">番剧库</button>
+                    <button class="toggle-btn ${state.settings.homePage === 'today'?'active':''}" data-home="today">今日</button>
+                </div></div>
+                ${window.animaListDesktop ? `<div class="settings-row"><span class="settings-label">运行时桌面放送提醒</span>
+                    <button class="btn btn-secondary" id="desktopAlerts">${state.settings.desktopAlerts ? '关闭' : '开启'}</button></div>` : ''}
                 <div class="settings-row">
                     <span class="settings-label">列表样式</span>
                     <div class="settings-toggle">
@@ -102,6 +132,12 @@ export function renderSettingsPage() {
                         </button>
                     </div>
                 </div>
+                <details class="detail-order">
+                    <summary class="settings-label">详情页展示顺序</summary>
+                    <p class="settings-hint">用 ↑ ↓ 移动模块，调整后自动保存。标题固定在顶部，没有资料的模块会自动隐藏。</p>
+                    <ol id="detailOrder">${renderOrderRows()}</ol>
+                    <button class="btn btn-secondary" id="resetDetailOrder">恢复默认顺序</button>
+                </details>
                 <div class="settings-row settings-row-wrap">
                     <span class="settings-label settings-label-with-help">
                         展示次序
@@ -149,22 +185,28 @@ export function renderSettingsPage() {
             <div class="settings-section">
                 <h2 class="settings-section-title">云同步</h2>
                 <div class="sync-settings-stack">
+                    <p class="settings-hint">本机待同步内容体积：${(snapshotBytes()/1024).toFixed(1)} / 1024 KiB</p>
                     ${syncUser ? `
                         <div class="settings-row">
                             <span class="settings-label">当前账号</span>
                             <span class="sync-account-email">${escHtml(syncUser.email || '已登录账号')}</span>
                         </div>
-                        <div class="sync-status sync-status-${escHtml(syncStatus.phase)}" id="syncStatusText">${escHtml(syncStatus.message)}</div>
+                        <h3 class="settings-section-title">手动存档</h3>
                         <div class="sync-actions">
-                            <button class="btn btn-primary" id="syncNowBtn" ${syncUnavailable || syncBusy ? `disabled title="${syncUnavailable ? syncUnavailableMessage : '正在同步'}"` : ''}>立即同步</button>
-                            <button class="btn btn-secondary" id="syncLogoutBtn">退出登录</button>
+                            <button class="btn btn-primary" id="syncNowBtn" ${localSyncUnavailable || busyManual || syncBusy ? 'disabled' : ''}>手动存档</button>
+                            <button class="btn btn-secondary" id="manualRestoreBtn" ${busyManual || syncBusy ? 'disabled' : ''}>恢复手动存档</button>
+                            <button class="btn btn-secondary" id="syncLogoutBtn" ${busyManual ? 'disabled' : ''}>退出登录</button>
                         </div>
+                        <p class="settings-hint" id="manualStatus" role="status">手动存档独立于自动同步。当前账号在本机保留最近 3 份，云端保留最新 1 份。</p>
+                        <div id="manualBackups">${renderBackupRows(loadManualBackups(syncUser.id), true)}</div>
+                        <h3 class="settings-section-title">自动同步</h3>
+                        <div class="sync-status sync-status-${escHtml(syncStatus.phase)}" id="syncStatusText">${escHtml(syncStatus.message)}</div>
                         ${syncUnavailable ? `<div class="sync-status sync-status-protected">${syncUnavailableMessage}</div>` : ''}
                         <div class="sync-actions">
                             <button class="btn btn-secondary" id="syncInitializeBtn" ${localSyncUnavailable || syncBusy ? 'disabled' : ''}>初始化云端</button>
-                            <button class="btn btn-secondary" id="syncRestoreBtn" ${syncBusy ? 'disabled' : ''}>从云端恢复</button>
+                            <button class="btn btn-secondary" id="syncRestoreBtn" ${syncBusy ? 'disabled' : ''}>恢复自动同步记录</button>
                         </div>
-                        <p class="settings-hint">初始化仅在云端为空时上传本地记录；恢复会读取云端记录，本地非空时先自动备份。</p>
+                        <p class="settings-hint">初始化仅在自动同步区为空时上传本地记录；恢复时先备份非空的本地列表。</p>
                     ` : `
                         <label class="sync-field"><span class="settings-label">邮箱</span><input class="form-input" id="syncEmail" type="email" autocomplete="username" maxlength="254"></label>
                         <label class="sync-field"><span class="settings-label">密码</span><input class="form-input" id="syncPassword" type="password" autocomplete="current-password" minlength="${SYNC_PASSWORD_MIN_LENGTH}" maxlength="${SYNC_PASSWORD_MAX_LENGTH}" placeholder="${SYNC_PASSWORD_MIN_LENGTH}–${SYNC_PASSWORD_MAX_LENGTH} 个字符"></label>
@@ -177,7 +219,8 @@ export function renderSettingsPage() {
                     ${syncStatus.phase === 'conflict' ? `
                         <div class="sync-conflict-panel" id="syncConflictPanel">
                             <strong>检测到多设备修改冲突</strong>
-                            <p>系统不会静默覆盖。请选择保留云端、本地覆盖云端，或先导出双方 JSON。</p>
+                            <p>可分别选择有冲突的内容，也可整体使用一端。未建立共同记录时请逐项核对。</p>
+                            ${mergePanel(syncStatus.conflict)}
                             <p class="sync-conflict-time">云端上次同步时间：${escHtml(remoteSyncTime)}</p>
                             <div class="sync-actions">
                                 <button class="btn btn-secondary" id="syncUseRemoteBtn">使用云端</button>
@@ -200,17 +243,27 @@ export function renderSettingsPage() {
                     <button class="btn btn-secondary" id="settingsImportBtn">选择导入</button>
                 </div>
                 <div class="settings-row">
-                    <span class="settings-label">更新番剧信息</span>
-                    <button class="btn btn-secondary" id="refreshAnimeMetadataBtn" ${state.animeList.length ? '' : 'disabled'}>更新全部</button>
+                    <span class="settings-label">一键获取所有番剧信息</span>
+                    <button class="btn btn-secondary" id="getAnimeMetadataBtn" data-metadata-job="missing">获取缺失</button>
                 </div>
+                <div class="settings-row">
+                    <span class="settings-label">更新番剧信息</span>
+                    <button class="btn btn-secondary" id="refreshAnimeMetadataBtn" data-metadata-job="update">${state.settings.latestQuarterOnly ? '更新本季' : '更新全部'}</button>
+                </div>
+                <label class="settings-hint metadata-scope">
+                    <input id="latestQuarterOnly" type="checkbox" ${state.settings.latestQuarterOnly ? 'checked' : ''}>
+                    仅更新最新一个季度（${latest ? latest.label + ' · ' + latest.records.length + ' 部' : '暂无已分类番剧'}）
+                </label>
+                <p class="settings-hint">获取缺失始终检查全库；更新会重查所选范围。可离开设置，任务会在应用内继续。</p>
+                <p class="settings-hint" id="metadataProgress" role="status"></p>
                 <div class="settings-row">
                     <span class="settings-label">清空所有番剧</span>
                     <button class="btn btn-danger-outline" id="clearAnimeListBtn" ${state.animeList.length ? '' : 'disabled'}>清空全部</button>
                 </div>
                 <div class="operation-backups">
-                    <h3 class="settings-section-title">自动备份（最近 3 份）</h3>
+                    <h3 class="settings-section-title">自动备份（重要操作和日常同步各 3 份）</h3>
                     <p class="settings-hint">导入、清空和云端覆盖前保存，可恢复进度、评分及感想。</p>
-                    ${backups.length ? backups.map(backup => `<div class="backup-row"><div><span>${escHtml(backup.reason)}</span><small>${escHtml(formatSyncTime(Date.parse(backup.createdAt)))} · ${backup.backup.records.length} 部</small></div><button class="btn btn-secondary" data-restore-backup="${escHtml(backup.id)}">恢复</button></div>`).join('') : '<p class="settings-hint">暂无自动备份</p>'}
+                    ${renderBackupRows(backups)}
                 </div>
             </div>
 
@@ -218,7 +271,10 @@ export function renderSettingsPage() {
                 <h2 class="settings-section-title">关于</h2>
                 <div class="settings-row">
                     <span class="settings-label">版本</span>
-                    <span style="color:#9ca3af;font-size:0.875rem;">${APP_VERSION}</span>
+                    <span>v${APP_VERSION}</span><button class="btn btn-secondary" id="checkUpdate">检查更新</button>
+                </div>
+                <p class="settings-hint">别名与条目映射：<a href="https://github.com/bangumi-data/bangumi-data" target="_blank" rel="noopener noreferrer">bangumi-data</a>（CC BY 4.0）</p>
+                <div class="settings-hint" id="releaseHint">
                 </div>
             </div>
             <div class="settings-section">
@@ -229,4 +285,16 @@ export function renderSettingsPage() {
             </div>
         </div>
     `;
+}
+function mergePanel(conflict) {
+    try {
+        const plan = conflictPreview(conflict);
+        return `<details open><summary>差异 ${plan.differences.length} 项 · 需选择 ${plan.unresolved} 项</summary>
+            <div class="merge-items">${plan.differences.map(d=>`<div class="merge-row">
+                <strong>${escHtml(d.title)} · ${escHtml(d.field)}</strong>
+                <p>本地：${escHtml(summarize(d.left))}</p><p>云端：${escHtml(summarize(d.right))}</p>
+                ${d.auto ? (d.auto === 'local'?'自动保留本地':'自动保留云端') : `<select class="form-input" data-merge="${d.key}"><option value="">请选择</option><option value="local">保留本地</option><option value="remote">保留云端</option></select>`}
+            </div>`).join('')}</div>
+            <button id="applyMerge" class="btn btn-primary">确认合并</button></details>`;
+    } catch (error) { return escHtml(error.message); }
 }

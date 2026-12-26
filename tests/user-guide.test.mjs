@@ -8,11 +8,12 @@ const store = await import('../www/js/store.js');
 const { initializeUserGuide, openUserGuide, closeUserGuide } = await import('../www/js/user-guide.js');
 const markdown = readFileSync(new URL('../docs/软件使用说明.md', import.meta.url), 'utf8');
 
-test('the actual user guide has 15 linked chapters and a collapsed directory', () => {
+test('the actual user guide has 18 linked chapters and a collapsed directory', () => {
     const { body, directory } = renderUserGuideMarkdown(markdown);
     const targets = [...directory.matchAll(/data-guide-target="([^"]+)"/g)].map(match => match[1]);
-    assert.equal(targets.length, 15);
-    assert.equal(new Set(targets).size, 15);
+    for (const label of ['从哔哩哔哩导入','详情页展示顺序','随机抽一部','点声优姓名','手动存档','一键获取所有番剧信息','3 秒内']) assert.ok(body.includes(label));
+    assert.equal(targets.length, 18);
+    assert.equal(new Set(targets).size, 18);
     for (const target of targets) assert.ok(body.includes(`id="${target}"`));
     assert.match(directory, /<details class="user-guide-toc">/);
     assert.doesNotMatch(directory, /<details[^>]*\bopen(?:\s|=|>)/);

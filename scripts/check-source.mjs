@@ -92,7 +92,7 @@ if (!webSource.includes("listStyle: 'cover'") || !webSource.includes('showAnimeD
 if (!webSource.includes("listOrder: 'time'") || !webSource.includes('data-list-order') || !webSource.includes('compareChasingForDisplay')) {
     throw new Error('设置缺少列表展示次序或列表未接入排序逻辑');
 }
-if (!webSource.includes('enrichImportedAnimeList') || !webSource.includes('导入番剧信息补全完成并已保存')) {
+if (!webSource.includes('enrichImportedAnimeList') || !webSource.includes('await prepareImport(')) {
     throw new Error('JSON 导入缺少 Bangumi/yuc 信息补全与本地保存流程');
 }
 if (!webSource.includes('state.settings.showAnimeDetails && anime.bgmId')) {
@@ -160,7 +160,8 @@ if (releasePackage.includes('Compress-Archive') || !releasePackage.includes('Win
 }
 
 // 版本号单一来源守卫：package.json / constants.js / build.gradle 必须一致。
-const pkgVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+const pkgVersion = pkg.displayVersion || pkg.version;
 const appVersionMatch = readFileSync('www/js/constants.js', 'utf8').match(/APP_VERSION = '([^']+)'/);
 const versionNameMatch = gradle.match(/versionName "([^"]+)"/);
 if (!appVersionMatch || appVersionMatch[1] !== pkgVersion) {

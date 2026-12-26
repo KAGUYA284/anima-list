@@ -78,7 +78,7 @@ function proxyImage(url, origin) {
             port: 443,
             path: `${url.pathname}${url.search}`,
             method: 'GET',
-            headers: { 'User-Agent': 'AnimaList/1.3.1' },
+            headers: { 'User-Agent': 'AnimaList/1.4.0' },
         }, upstream => {
             const contentType = String(upstream.headers['content-type'] || '').split(';')[0];
             if (upstream.statusCode !== 200 || !/^image\/(?:jpeg|png|webp|gif)$/.test(contentType)) {
@@ -109,7 +109,7 @@ function isAllowedRequest(method, path) {
     if (method === 'POST' && path === '/v0/search/subjects') return true;
     if (method === 'GET' && /^\/v0\/subjects\/\d+$/.test(path)) return true;
     if (method === 'GET' && /^\/v0\/subjects\/\d+\/characters$/.test(path)) return true;
-    if (method === 'GET' && /^\/v0\/subjects\/\d+\/persons$/.test(path)) return true;
+    if (method === 'GET' && /^\/v0\/subjects\/\d+\/(?:persons|subjects)$/.test(path)) return true;
     return false;
 }
 
@@ -148,7 +148,8 @@ function normalizeYucTitle(value) {
     return String(value || '')
         .normalize('NFKC')
         .toLocaleLowerCase('zh-CN')
-        .replace(/(?:第\s*[\d一二三四五六七八九十]+\s*[季期]|season\s*\d+|part\.?\s*\d+)/gi, '')
+        .replace(/第\s*([一二三四五六七八九十]|\d+)\s*[季期]|season\s*(\d+)/gi,
+            (_, n, s) => 'season' + (s || Number(n) || '零一二三四五六七八九十'.indexOf(n)))
         .replace(/[\p{P}\p{S}\s]/gu, '');
 }
 
@@ -157,6 +158,7 @@ function titleScore(left, right) {
     const b = normalizeYucTitle(right);
     if (!a || !b) return 0;
     if (a === b) return 100;
+    if (String(a.match(/(?:season|part)\d+/)) !== String(b.match(/(?:season|part)\d+/))) return 0;
     if (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a))) return 82;
     const grams = value => {
         if (value.length < 2) return [value];
@@ -400,7 +402,7 @@ function downloadYucPage(path, transport = https) {
             path,
             method: 'GET',
             headers: {
-                'User-Agent': 'AnimaList/1.3.1 (+local anime tracker)',
+                'User-Agent': 'AnimaList/1.4.0 (+local anime tracker)',
                 Accept: 'text/html,application/xhtml+xml',
                 'Accept-Encoding': 'identity',
             },
@@ -505,7 +507,7 @@ function requestBangumi({ path, method = 'GET', body = '' }) {
             path,
             method,
             headers: {
-                'User-Agent': 'AnimaList/1.3.1',
+                'User-Agent': 'AnimaList/1.4.0',
                 Accept: 'application/json',
                 ...(method === 'POST' ? {
                     'Content-Type': 'application/json',

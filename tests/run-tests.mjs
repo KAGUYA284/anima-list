@@ -18,3 +18,6 @@ import './sync-service.test.mjs';
 import './reminder.test.mjs';
 import './user-guide.test.mjs';
 import './desktop-profile.test.mjs';
+import './beta.test.mjs';
+import './hub.test.mjs';
+import './beta2.test.mjs';

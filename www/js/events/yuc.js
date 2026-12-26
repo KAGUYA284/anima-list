@@ -1,3 +1,4 @@
+import { mapQuarter } from '../identity.js';
 import { getBangumiSubject, getCachedBangumiSubject, getYucSeasonList, searchBangumiForYuc } from '../api.js';
 import { YUC_MIN_SEASON, yucSeasonFromDate, yucSeasonLabel } from '../yuc.js';
 import { addAnime, setState, state, updateAnime } from '../store.js';
@@ -50,7 +51,8 @@ export function attachYucEvents() {
     if (!status || !list) return;
     const isCurrentView = () => document.getElementById('yucSeasonList') === list && state.yucSeason === season;
 
-    getYucSeasonList(season).then(records => {
+    getYucSeasonList(season).then(async records => {
+        const mapped = mapQuarter(records, season);
         if (!isCurrentView()) return;
         if (records.length === 0) {
             status.textContent = season < YUC_MIN_SEASON
@@ -66,8 +68,14 @@ export function attachYucEvents() {
             if (!isCurrentView()) return;
             const animeList = existingAnimeWithTitles();
             list.querySelectorAll('[data-yuc-add]').forEach(button => {
-                if (findExistingSeasonalAnime(animeList, records[Number(button.dataset.yucAdd)], null, season)) {
+                const item = records[Number(button.dataset.yucAdd)];
+                if (findExistingSeasonalAnime(animeList, item, null, season)) {
                     markAdded(button);
+                } else if (item?.bgmId && button.textContent.trim() === '已在待看列表') {
+                    button.disabled = false;
+                    button.textContent = '加入待看';
+                    button.classList.add('btn-primary');
+                    button.classList.remove('btn-secondary');
                 }
             });
         };
@@ -87,7 +95,10 @@ export function attachYucEvents() {
                 button.textContent = '匹配 Bangumi...';
                 let bangumi = null;
                 try {
-                    bangumi = await searchBangumiForYuc(record);
+                    const enriched = (await mapped)[Number(button.dataset.yucAdd)];
+                    if (enriched) Object.assign(record, enriched);
+                    if (record.bgmId) bangumi = await getBangumiSubject(record.bgmId).catch(() => null);
+                    if (!bangumi?.id) bangumi = await searchBangumiForYuc(record);
                     if (bangumi?.id) {
                         bangumi = await getBangumiSubject(bangumi.id) || bangumi;
                     }
@@ -116,6 +127,21 @@ export function attachYucEvents() {
                     button.textContent = '加入待看';
                 }
             });
+        });
+        mapped.then(items => {
+            if (!isCurrentView()) return;
+            items.forEach((item, index) => {
+                Object.assign(records[index], item);
+                const card = list.querySelector?.('[data-yuc-index="' + index + '"]');
+                if (!card) return;
+                const previous = state.animeList.find(a => a.status === 'completed' && a.metadata?.related?.some(r => r.relation === '续集' && r.id === item.bgmId));
+                if (previous) {
+                    card.classList.add('sequel-card');
+                    card.querySelector('h2').prepend('续作 · ');
+                }
+                if (item.auxiliary && !item.schedule?.updateTime) card.querySelector('.yuc-season-meta')?.append(' · 参考 ' + item.auxiliary);
+            });
+            updateAddedButtons();
         });
         // 旧记录没有保存日文名时，补全本季度的 Bangumi 原名，修复不同译名的已添加标记。
         const start = new Date(Number(season.slice(0, 4)), Number(season.slice(4)) - 1, -14);

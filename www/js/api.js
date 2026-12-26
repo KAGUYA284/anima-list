@@ -1,3 +1,4 @@
+import { titleKey } from './identity.js';
 import { state } from './store.js';
 import { safeImageUrl } from './utils.js';
 import {
@@ -247,8 +248,9 @@ async function apiFetchWithEndpointFallback(path, options = {}, { endpoint } = {
     throw lastError || new Error('Bangumi 直连与代理均不可用');
 }
 
-async function cachedRequest(key, loader, ttlMs, { forceRefresh = false } = {}) {
-    const cached = getCacheEntry(key);
+async function cachedRequest(key, loader, ttlMs, { forceRefresh = false, persist = true } = {}) {
+    // Batch refresh persists selected fields in the library; avoid rewriting the entire raw cache per request.
+    const cached = forceRefresh || !persist ? responseCache.get(key) : getCacheEntry(key);
     if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.value;
     if (inFlight.has(key)) return inFlight.get(key);
 
@@ -261,11 +263,12 @@ async function cachedRequest(key, loader, ttlMs, { forceRefresh = false } = {}) 
                 staleUntil: Date.now() + STALE_CACHE_MS,
             };
             responseCache.set(key, entry);
-            persistCacheEntry(key, entry);
+            if (persist) persistCacheEntry(key, entry);
             return value;
         })
         .catch(error => {
-            if (cached?.staleUntil > Date.now()) return cached.value;
+            const stale = cached || getCacheEntry(key);
+            if (stale?.staleUntil > Date.now()) return stale.value;
             throw error;
         })
         .finally(() => inFlight.delete(key));
@@ -291,13 +294,7 @@ async function searchBangumiAt(keyword, { signal, endpoint } = {}) {
         .filter(item => item && typeof item === 'object' && item.type === 2);
 }
 
-function normalizedAnimeTitle(value) {
-    return String(value || '')
-        .normalize('NFKC')
-        .toLocaleLowerCase('zh-CN')
-        .replace(/(?:第\s*[\d一二三四五六七八九十]+\s*[季期]|season\s*\d+|part\.?\s*\d+)/gi, '')
-        .replace(/[\p{P}\p{S}\s]/gu, '');
-}
+const normalizedAnimeTitle = titleKey;
 
 export function selectBangumiMatch(subjects, { title = '', titleCn = '', titleJp = '', airDate = '' } = {}) {
     const requested = [titleJp, titleCn, title].map(normalizedAnimeTitle).filter(Boolean);
@@ -308,7 +305,7 @@ export function selectBangumiMatch(subjects, { title = '', titleCn = '', titleJp
         for (const left of requested) {
             for (const right of candidates) {
                 if (left === right) score = Math.max(score, 100);
-                else if (Math.min(left.length, right.length) >= 4 && (left.includes(right) || right.includes(left))) {
+                else if (!/season\d+|part\d+/.test(left + right) && Math.min(left.length, right.length) >= 4 && (left.includes(right) || right.includes(left))) {
                     score = Math.max(score, 78);
                 }
             }
@@ -316,6 +313,7 @@ export function selectBangumiMatch(subjects, { title = '', titleCn = '', titleJp
         if (airDate && subject?.date === airDate) score += 15;
         else if (airDate && subject?.date && subject.date.slice(0, 7) === airDate.slice(0, 7)) score += 5;
         if (!best || score > best.score) best = { score, subject };
+        else if (score === best.score && best.subject?.id !== subject.id) best.subject = null;
     }
     return best?.score >= 78 ? best.subject : null;
 }
@@ -339,20 +337,29 @@ export async function searchBangumiForYuc(record, { signal } = {}) {
     return null;
 }
 
-export function getBangumiSubject(id, { forceRefresh = false } = {}) {
+export function getBangumiSubject(id, options = {}) {
     const key = `${getApiBaseUrl()}:subject:${id}`;
     return cachedRequest(key, async () => {
         const data = await apiFetchWithEndpointFallback(`/v0/subjects/${encodeURIComponent(id)}`);
         return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
-    }, 6 * 60 * 60 * 1000, { forceRefresh });
+    }, 6 * 60 * 60 * 1000, options);
 }
 
-export function getBangumiCharacters(id) {
+export function getBangumiCharacters(id, options = {}) {
     const key = `${getApiBaseUrl()}:characters:${id}`;
     return cachedRequest(key, async () => {
         const data = await apiFetchWithEndpointFallback(`/v0/subjects/${encodeURIComponent(id)}/characters`);
         return Array.isArray(data) ? data.filter(item => item && typeof item === 'object') : [];
-    }, 6 * 60 * 60 * 1000);
+    }, 6 * 60 * 60 * 1000, options);
+}
+
+export function getRelated(id, options = {}) {
+    return cachedRequest('related:' + id, async () => {
+        const data = await apiFetchWithEndpointFallback('/v0/subjects/' + encodeURIComponent(id) + '/subjects');
+        return data.filter(x => x.type === 2 && x.id).map(x => ({
+            id: String(x.id), title: x.name_cn || x.name, relation: x.relation || '关联作品',
+        }));
+    }, 86400000, options);
 }
 
 export function getBangumiPersons(id) {

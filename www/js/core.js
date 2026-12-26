@@ -1,3 +1,4 @@
+import { broadcast } from './broadcast.js';
 import { QUARTER_BOUNDARIES } from './constants.js';
 
 export function deriveStatus(currentEpisode, totalEpisodes, previousStatus = 'watching') {
@@ -8,8 +9,8 @@ export function deriveStatus(currentEpisode, totalEpisodes, previousStatus = 'wa
 }
 
 export function changeProgress(anime, delta) {
-    const totalEpisodes = Math.max(1, Number(anime.totalEpisodes) || 1);
-    const currentEpisode = Math.min(totalEpisodes, Math.max(0, (Number(anime.currentEpisode) || 0) + delta));
+    const totalEpisodes = Number(anime.totalEpisodes) || 0;
+    const currentEpisode = Math.min(totalEpisodes || 10000, Math.max(0, (Number(anime.currentEpisode) || 0) + delta));
     return {
         currentEpisode,
         status: deriveStatus(currentEpisode, totalEpisodes, anime.status),
@@ -35,17 +36,6 @@ export function classifySeason(dateString, type = 'chasing') {
     return { year, quarter: calendarQuarter };
 }
 
-function isInBroadcastWindow(anime, today) {
-    if (!anime.airDate) return true;
-    const premiere = new Date(`${anime.airDate}T00:00:00`);
-    if (Number.isNaN(premiere.getTime())) return true;
-
-    const lastEpisode = new Date(premiere);
-    const totalEpisodes = Math.max(1, Number(anime.totalEpisodes) || 1);
-    lastEpisode.setDate(lastEpisode.getDate() + (totalEpisodes - 1) * 7);
-    return today >= premiere && today <= lastEpisode;
-}
-
 export function getReminderItems(animeList, todayWeekday, now = new Date()) {
     const today = now instanceof Date ? new Date(now) : new Date(now);
     today.setHours(0, 0, 0, 0);
@@ -55,8 +45,7 @@ export function getReminderItems(animeList, todayWeekday, now = new Date()) {
     const onDay = (weekday, date) => animeList.filter(a =>
         (a.status === 'watching' || a.status === 'want')
         && a.type === 'chasing'
-        && Number(a.updateWeekDay) === weekday
-        && isInBroadcastWindow(a, date)
+        && (a.airDate ? broadcast(a, date).slot : Number(a.updateWeekDay) === weekday)
     );
     return {
         today: onDay(todayWeekday, today),
@@ -70,6 +59,20 @@ function infoboxText(value) {
     if (Array.isArray(value)) return value.map(item => infoboxText(item)).filter(Boolean).join('、');
     if (value && typeof value === 'object') return infoboxText(value.v ?? value.name ?? '');
     return '';
+}
+
+// Bangumi 的 total_episodes 还包括特别篇、OP、ED 等，进度只统计正片。
+export function mainEpisodeCount(subject) {
+    const count = value => {
+        const n = Number(value);
+        return Number.isInteger(n) && n > 0 && n <= 10000 ? n : 0;
+    };
+    const eps = count(subject?.eps);
+    if (eps) return eps;
+    const info = Array.isArray(subject?.infobox) && subject.infobox.find(item => ['话数','話數','話数'].includes(item?.key));
+    const listed = count(infoboxText(info?.value));
+    // 旧接口只有 total_episodes；明确给出 eps=0 的预告条目仍视为集数待定。
+    return listed || (subject?.eps == null ? count(subject?.total_episodes) : 0);
 }
 
 export function extractAnimationStudio(persons = [], infobox = []) {

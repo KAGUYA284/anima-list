@@ -21,7 +21,7 @@ function fetchYucPage(season) {
             path: `/${season}/`,
             method: 'GET',
             headers: {
-                'User-Agent': 'AnimaList/1.3.1 (+desktop direct yuc reader)',
+                'User-Agent': 'AnimaList/1.4.0 (+desktop direct yuc reader)',
                 Accept: 'text/html,application/xhtml+xml',
                 'Accept-Encoding': 'identity',
             },
@@ -47,6 +47,16 @@ function fetchYucPage(season) {
 }
 
 ipcMain.handle('yuc.fetch', (_event, season) => fetchYucPage(season));
+
+ipcMain.handle('bilibili.media', async (_event, id) => {
+    const { fetchMediaPage } = await import('./bilibili.mjs');
+    return fetchMediaPage(net.fetch.bind(net), id);
+});
+
+ipcMain.handle('bilibili.follow', async (_event, uid, type, page) => {
+    const { fetchFollowPage } = await import('./bilibili.mjs');
+    return fetchFollowPage(net.fetch.bind(net), uid, type, page);
+});
 
 function tokenFile() {
     return path.join(app.getPath('userData'), 'auth-token.bin');

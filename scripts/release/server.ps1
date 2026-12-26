@@ -74,7 +74,10 @@ try {
             $stream = $client.GetStream()
             $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::ASCII, $false, 4096, $true)
             $requestLine = $reader.ReadLine()
-            while ($reader.ReadLine()) {}
+            $isAppRequest = $false
+            while ($line = $reader.ReadLine()) {
+                if ($line -eq 'X-Anima-List: 1') { $isAppRequest = $true }
+            }
 
             if ($requestLine -notmatch '^GET\s+(\S+)\s+HTTP/') {
                 $body = [System.Text.Encoding]::UTF8.GetBytes('Method Not Allowed')
@@ -82,7 +85,33 @@ try {
                 continue
             }
 
-            $requestPath = [System.Uri]::UnescapeDataString(($Matches[1] -split '\?')[0]).Replace('/', '\')
+            $rawPath = $Matches[1]
+            if ($isAppRequest -and $rawPath -match '^/bili/media/([1-9][0-9]{0,19})$') {
+                $mediaId = $Matches[1]
+                try {
+                    $result = Invoke-WebRequest -UseBasicParsing -Uri "https://www.bilibili.com/bangumi/media/md$mediaId/" -TimeoutSec 10 -MaximumRedirection 0
+                    Send-Response $stream 200 'OK' 'text/plain; charset=utf-8' $result.RawContentStream.ToArray()
+                } catch {
+                    Send-Response $stream 502 'Bad Gateway' 'text/plain' ([byte[]]@())
+                }
+                continue
+            }
+            if ($isAppRequest -and $rawPath -match '^/bili/([1-9][0-9]{0,19})/([12])/([1-9][0-9]{0,2}|1000)$') {
+                $vmid, $kind, $pageNumber = $Matches[1], $Matches[2], $Matches[3]
+                $apiUrl = "https://api.bilibili.com/x/space/bangumi/follow/list?vmid=$vmid&type=$kind&follow_status=0&pn=$pageNumber&ps=30"
+                try {
+                    $result = Invoke-WebRequest -UseBasicParsing -Uri $apiUrl -TimeoutSec 15 -MaximumRedirection 0 -Headers @{
+                        Referer = "https://space.bilibili.com/$vmid/bangumi"
+                        Accept = 'application/json'
+                    }
+                    $body = $result.RawContentStream.ToArray()
+                    Send-Response $stream 200 'OK' 'application/json; charset=utf-8' $body
+                } catch {
+                    Send-Response $stream 502 'Bad Gateway' 'text/plain' ([byte[]]@())
+                }
+                continue
+            }
+            $requestPath = [System.Uri]::UnescapeDataString(($rawPath -split '\?')[0]).Replace('/', '\')
             if ($requestPath -eq '\') {
                 $requestPath = '\index.html'
             }
@@ -101,6 +130,8 @@ try {
                 $contentType = 'application/octet-stream'
             }
             Send-Response $stream 200 'OK' $contentType $body
+        } catch [System.IO.IOException] {
+            # 浏览器取消读取时继续服务后续请求。
         } finally {
             $client.Dispose()
         }

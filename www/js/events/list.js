@@ -2,6 +2,7 @@
 // 事件处理 · 列表页 - Anime Tracker
 // ============================================================
 
+import { protectManual } from '../broadcast.js';
 import { changeProgress } from '../core.js';
 import { isCardInteractiveTarget } from '../card-interaction.js';
 import { getYucAnime } from '../api.js';
@@ -14,27 +15,29 @@ import { attachIoModals } from './io.js';
 let lastYucScheduleSync = 0;
 let yucScheduleSyncPromise = null;
 
-async function syncYucSchedules() {
+export async function syncYucSchedules() {
     if (Date.now() - lastYucScheduleSync < 6 * 60 * 60 * 1000) return;
     if (yucScheduleSyncPromise) return yucScheduleSyncPromise;
     lastYucScheduleSync = Date.now();
     const candidates = state.animeList.filter(anime => anime.type === 'chasing' && anime.title);
     yucScheduleSyncPromise = Promise.allSettled(candidates.map(async anime => {
-        const yuc = await getYucAnime({ title: anime.title, airDate: anime.airDate });
+        const yuc = await getYucAnime({ title: anime.title, titleJp: anime.titleJp, airDate: anime.airDate });
         const schedule = yuc?.schedule;
         if (!schedule) return false;
-        const updates = {
+        const latest = getAnimeById(anime.id);
+        if (!latest || latest.type !== 'chasing' || latest.bgmId !== anime.bgmId) return false;
+        const updates = protectManual(latest, {
             airDate: schedule.airDate || anime.airDate,
             updateWeekDay: schedule.updateWeekDay || anime.updateWeekDay,
             updateTime: schedule.updateTime || anime.updateTime,
             updatePeriod: schedule.updatePeriod || anime.updatePeriod,
-        };
-        return Object.entries(updates).some(([key, value]) => value !== anime[key])
+        });
+        return Object.entries(updates).some(([key, value]) => value !== latest[key])
             ? updateAnime(anime.id, updates, { render: false })
             : false;
     })).then(results => {
         yucScheduleSyncPromise = null;
-        if (results.some(result => result.status === 'fulfilled' && result.value) && state.currentPage === 'list') render();
+        if (results.some(result => result.status === 'fulfilled' && result.value) && ['list','today'].includes(state.currentPage)) render();
     }).catch(error => {
         yucScheduleSyncPromise = null;
         console.warn('[Yuc] 番剧放送信息同步失败', error);
@@ -106,7 +109,7 @@ export function attachListEvents() {
             const saved = loadCollapsed();
             if (isCollapsed) {
                 content.classList.remove('collapsed');
-                content.style.maxHeight = '9999px';
+                content.style.maxHeight = 'none';
                 icon.classList.remove('collapsed');
                 saveCollapsed(saved.filter(id => id !== targetId));
             } else {
@@ -130,7 +133,7 @@ export function attachListEvents() {
             const saved = loadCollapsed();
             if (isCollapsed) {
                 content.classList.remove('collapsed');
-                content.style.maxHeight = '9999px';
+                content.style.maxHeight = 'none';
                 icon.classList.remove('collapsed');
                 saveCollapsed(saved.filter(id => id !== targetId));
             } else {
@@ -162,7 +165,7 @@ export function attachListEvents() {
         card.addEventListener('click', event => {
             if (card.dataset.swipeMoved === 'true' || isCardInteractiveTarget(event.target)) return;
             const id = card.dataset.id;
-            setState({ currentPage: 'detail', currentAnimeId: id });
+            setState({ currentPage: 'detail', currentAnimeId: id, returnPage: 'list' });
         });
     });
 
@@ -248,7 +251,7 @@ function attachSwipeActions() {
         button.addEventListener('click', event => {
             event.stopPropagation();
             const anime = getAnimeById(button.dataset.cardDelete);
-            if (anime && confirm(`确定要删除《${anime.title}》吗？删除后 15 秒内可以撤销。`)) deleteAnime(anime.id);
+            if (anime && confirm(`确定要删除《${anime.title}》吗？删除后 3 秒内可以撤销。`)) deleteAnime(anime.id);
         });
     });
 }

@@ -26,13 +26,18 @@ export function getLibraryMetadata(record) {
 
 /** Keep the last successful fields when a source has no new value. Image bytes never enter records. */
 export function mergeLibraryMetadata(record, {
-    subject = null, yuc = null, bangumiUpdatedAt = '', yucUpdatedAt = '',
+    subject = null, yuc = null, actors, related, aliases, bangumiUpdatedAt = '', yucUpdatedAt = '',
 } = {}, now = new Date().toISOString()) {
     const previous = getLibraryMetadata(record);
     const hasSubject = subject && (typeof subject.summary === 'string' || subject.images);
     const hasYuc = yuc && (yuc.staff || yuc.imageUrl);
-    if (!hasSubject && !hasYuc) return previous;
+    if (!hasSubject && !hasYuc && !actors && !related && !aliases) return previous;
     const metadata = { ...previous, staff: { ...previous.staff } };
+    if (actors?.length) metadata.actors = actors;
+    if (related) metadata.related = related;
+    if (aliases || subject?.name || yuc?.titleCn) {
+        metadata.aliases = [...new Set([...(previous.aliases || []), ...(aliases || []), subject?.name, subject?.name_cn, yuc?.titleCn, yuc?.titleJp].filter(Boolean))];
+    }
     if (hasSubject) {
         metadata.summary = String(subject.summary || previous.summary || '').slice(0, 50000);
         metadata.coverUrl = safeImageUrl(subject.images?.large || subject.images?.common
@@ -67,7 +72,7 @@ export function persistLibraryMetadata(animeId, sources = {}) {
         yucUpdatedAt: sources.yucUpdatedAt || getYucAnimeFetchedAt(sources.yuc),
     });
     if (JSON.stringify(metadata) !== JSON.stringify(getLibraryMetadata(record))) {
-        if (!updateAnime(animeId, { metadata }, { render: false })) return null;
+        if (!updateAnime(animeId, { metadata }, { render: false, cacheOnly: true })) return null;
         globalThis.window?.dispatchEvent?.(new CustomEvent('library-metadata-updated', { detail: { id: animeId } }));
     }
     return metadata;

@@ -2,6 +2,7 @@
 // 渲染层 · 追番提醒弹窗 - Anime Tracker
 // ============================================================
 
+import { broadcast } from '../broadcast.js';
 import { getReminderItems } from '../core.js';
 import { state } from '../store.js';
 import { escHtml } from '../utils.js';
@@ -27,16 +28,14 @@ export function showReminder(now = new Date()) {
             const showYucTime = hasYucSeasonData(a.airDate);
             let completeInfo = '';
             if (a.airDate && a.totalEpisodes > 0) {
-                const airDate = new Date(a.airDate + 'T00:00:00');
-                const completeDate = new Date(airDate);
-                completeDate.setDate(airDate.getDate() + (a.totalEpisodes - 1) * 7);
+                const completeDate = broadcast(a, now).final;
                 const cdMonth = completeDate.getMonth() + 1;
                 const cdDay = completeDate.getDate();
                 completeInfo = ` · 预计${cdMonth}月${cdDay}日完结`;
             }
             html += `<div class="reminder-item">
                 <span>${escHtml(a.title)}</span>
-                <span class="reminder-weekday">${showYucTime && a.updateTime ? `${escHtml(a.updateTime)}${a.updatePeriod ? `（${escHtml(a.updatePeriod)}）` : ''} · ` : ''}${a.currentEpisode}/${a.totalEpisodes}集${completeInfo}</span>
+                <span class="reminder-weekday">${showYucTime && a.updateTime ? `${escHtml(a.updateTime)}${a.updatePeriod ? `（${escHtml(a.updatePeriod)}）` : ''} · ` : ''}${a.currentEpisode}/${a.totalEpisodes || '?'}集${completeInfo}</span>
             </div>`;
         });
         html += `</div>`;
@@ -46,7 +45,7 @@ export function showReminder(now = new Date()) {
         html += `<div class="reminder-section"><div class="reminder-section-title">📺 昨天更新的番剧（${chasingYesterday.length}部）</div>`;
         chasingYesterday.forEach(anime => {
             const showTime = hasYucSeasonData(anime.airDate);
-            html += `<div class="reminder-item"><span>${escHtml(anime.title)}</span><span class="reminder-weekday">${showTime && anime.updateTime ? `${escHtml(anime.updateTime)}${anime.updatePeriod ? `（${escHtml(anime.updatePeriod)}）` : ''} · ` : ''}${anime.currentEpisode}/${anime.totalEpisodes}集</span></div>`;
+            html += `<div class="reminder-item"><span>${escHtml(anime.title)}</span><span class="reminder-weekday">${showTime && anime.updateTime ? `${escHtml(anime.updateTime)}${anime.updatePeriod ? `（${escHtml(anime.updatePeriod)}）` : ''} · ` : ''}${anime.currentEpisode}/${anime.totalEpisodes || '?'}集</span></div>`;
         });
         html += '</div>';
     }
@@ -58,7 +57,7 @@ export function showReminder(now = new Date()) {
             const remaining = a.totalEpisodes - a.currentEpisode;
             html += `<div class="reminder-item">
                 <span>${escHtml(a.title)}</span>
-                <span class="reminder-weekday">${a.currentEpisode}/${a.totalEpisodes}集 · 剩余${remaining}集</span>
+                <span class="reminder-weekday">${a.currentEpisode}/${a.totalEpisodes || '?'}集 · ${a.totalEpisodes ? '剩余' + remaining + '集' : '总集数待定'}</span>
             </div>`;
         });
         html += `</div>`;

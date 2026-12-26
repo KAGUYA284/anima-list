@@ -2,6 +2,12 @@
 // 事件处理 · 详情页 - Anime Tracker
 // ============================================================
 
+import { creditLink, openCredit } from '../credits.js';
+import { getRelated } from '../api.js';
+import { relatedLinks } from '../renderer/detail.js';
+import { buildSeasonalAnime } from '../seasonal-import.js';
+import { addAnime, rewatch } from '../store.js';
+import { showToast } from '../utils.js';
 import { changeProgress } from '../core.js';
 import { getBangumiCharacters, getBangumiImageUrl, getBangumiSubject, getYucAnime, hydrateBangumiImages } from '../api.js';
 import { deleteAnime, getCurrentAnime, setState, state, updateAnime, updateSettings } from '../store.js';
@@ -17,7 +23,7 @@ export function attachDetailEvents() {
     if (!anime) return;
 
     document.getElementById('backToList').addEventListener('click', () => {
-        setState({ currentPage: 'list', currentAnimeId: null });
+        setState({ currentPage: state.returnPage || 'list', currentAnimeId: null });
     });
 
     document.getElementById('editAnime').addEventListener('click', () => {
@@ -25,7 +31,7 @@ export function attachDetailEvents() {
     });
 
     document.getElementById('deleteAnime').addEventListener('click', () => {
-        if (confirm(`确定要删除《${anime.title}》吗？删除后可以短时间撤销。`)) {
+        if (confirm(`确定要删除《${anime.title}》吗？删除后 3 秒内可以撤销。`)) {
             deleteAnime(anime.id);
         }
     });
@@ -53,13 +59,33 @@ export function attachDetailEvents() {
     });
 
     const reviewEl = document.getElementById('detailReview');
-    let reviewTimeout;
-    reviewEl.addEventListener('input', () => {
-        clearTimeout(reviewTimeout);
-        reviewTimeout = setTimeout(() => {
-            updateAnime(anime.id, { review: reviewEl.value }, { render: false });
-        }, 500);
+    document.getElementById('rewatch')?.addEventListener('click', () => {
+        if (confirm('归档本轮记录，开始新一轮补番？')) rewatch(anime.id);
     });
+    document.getElementById('seriesLinks').onclick = async event => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        if (button.dataset.series) setState({currentAnimeId:button.dataset.series});
+        const id = button.dataset.related;
+        if (!id) return;
+        button.disabled = true;
+        try {
+            const subject = await getBangumiSubject(id);
+            if (!button.isConnected || !subject?.id || state.animeList.some(a=>a.bgmId === id)) return;
+            if (addAnime(buildSeasonalAnime({},subject,''),{navigate:false,render:false})) {
+                setState({currentAnimeId:anime.id});
+                showToast('已加入想看');
+            } else showToast('添加失败，请检查存储空间');
+        } finally { button.disabled = false; }
+    };
+    reviewEl.addEventListener('input', () => {
+        updateAnime(anime.id, { review: reviewEl.value }, { render: false });
+    });
+
+    document.querySelector('.detail-page').onclick = e => {
+        const link = e.target.closest('[data-credit]');
+        if (link) openCredit(link.dataset);
+    };
 
     // ======== Bangumi 详情加载 ========
     if (state.settings.showAnimeDetails) {
@@ -148,20 +174,26 @@ async function loadBangumiDetailInto(anime) {
         getBangumiSubject(anime.bgmId),
         getBangumiCharacters(anime.bgmId),
     ]);
-    if (subjectResult.status === 'rejected') throw subjectResult.reason;
-    const subject = subjectResult.value;
+    const subject = subjectResult.value || null;
     const characters = charactersResult.status === 'fulfilled' ? charactersResult.value : [];
 
-    if (!subject) {
+    if (!subject && !characters.length) {
         container.querySelector('.bgm-loading')?.remove();
         return;
     }
-    await persistLibraryMetadata(anime.id, { subject });
+    const actors = characters.flatMap(c => (c.actors || []).map(actor => actor.name));
+    persistLibraryMetadata(anime.id, { subject, actors });
+    getRelated(anime.bgmId).then(related => {
+        if (!container.isConnected || getCurrentAnime()?.id !== anime.id) return;
+        persistLibraryMetadata(anime.id, { related });
+        const links = document.getElementById('seriesLinks');
+        if (links && !links.querySelector('details[open]')) links.innerHTML = relatedLinks(getCurrentAnime());
+    }).catch(() => {});
     if (!container.isConnected || getCurrentAnime()?.id !== anime.id) return;
 
     // 修复旧代理曾写入本地记录的 U+FFFD 替换字符标题。
     const currentAnime = getCurrentAnime();
-    const remoteTitle = String(subject.name_cn || subject.name || '').trim();
+    const remoteTitle = String(subject?.name_cn || subject?.name || '').trim();
     if (currentAnime?.id && currentAnime.title.includes('\uFFFD') && remoteTitle && !remoteTitle.includes('\uFFFD')) {
         updateAnime(currentAnime.id, { title: remoteTitle }, { render: false });
         const titleElement = document.querySelector('.detail-title');
@@ -169,10 +201,10 @@ async function loadBangumiDetailInto(anime) {
     }
 
     const metadata = getLibraryMetadata(getCurrentAnime());
-    const rawCover = subject.images?.large || metadata.coverUrl || metadata.thumbnailUrl || '';
+    const rawCover = subject?.images?.large || metadata.coverUrl || metadata.thumbnailUrl || '';
     const cover = getBangumiImageUrl(rawCover);
     const coverFallback = safeImageUrl(rawCover);
-    const summary = subject.summary || metadata.summary || '';
+    const summary = subject?.summary || metadata.summary || '';
 
     // 角色头像 HTML（带加载失败回退）
     function avatarHtml(c) {
@@ -200,21 +232,25 @@ async function loadBangumiDetailInto(anime) {
                 ${summary ? `<p class="bgm-summary">${escHtml(summary)}</p>` : ''}
             </div>
         </div>
-        ${sortedChars.length > 0 ? `
-            <h3 style="font-size:0.875rem;font-weight:600;color:#374151;margin:0.75rem 0 0.25rem;">角色 · 声优</h3>
+    `;
+    const actorDetail = document.getElementById('actorDetail');
+    if (actorDetail && sortedChars.length) {
+        actorDetail.innerHTML = `
+            <h2 class="detail-section-title">角色 · 声优</h2>
             <div class="bgm-characters">
                 ${sortedChars.map(c => `
                     <div class="bgm-character">
                         ${avatarHtml(c)}
                         <div class="char-info">
                             <span class="char-name">${escHtml(c.name)}${c.relation === '主角' ? ' <span class="char-badge">主角</span>' : ''}</span>
-                            ${c.actors?.[0] ? `<span class="char-cv">CV: ${escHtml(c.actors[0].name)}</span>` : ''}
+                            ${c.actors?.length ? `<span class="char-cv">CV: ${c.actors.map(a => creditLink('actors',a.name,a.id)).join('、')}</span>` : ''}
                         </div>
                     </div>
                 `).join('')}
             </div>
-        ` : ''}
-    `;
+        `;
+        hydrateBangumiImages(actorDetail);
+    }
     hydrateBangumiImages(container);
     applySavedThumbnail(getCurrentAnime(), container);
 }

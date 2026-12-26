@@ -1,0 +1,88 @@
+body { --paper:#fff; --line:#e5e7eb; --muted:#64748b; --accent:#cf3452; --tint:#fff0f2 }
+body.dark-mode { --paper:#202938; --line:#394354; --muted:#acb9cd; --accent:#ff8da3; --tint:#3b2534; color-scheme:dark }
+.hub-nav,.beta-row,.hub-rank,.hub-card,.hub-card button:first-child,.beta-check { display:flex; align-items:center; gap:.6rem }
+.hub-nav { margin:.75rem auto; width:calc(100% - 2rem); max-width:800px; padding:.25rem; border:1px solid var(--line); background:var(--paper); border-radius:14px; gap:0 }
+.hub-nav button,.hub-rank,.hub-card button:first-child,.hub-calendar button { color:inherit; cursor:pointer; background:none; border:0; font:inherit }
+.hub-nav button { flex:1; border-radius:10px; padding:.55rem .1rem; font-size:.875rem; color:var(--muted) }
+.hub-nav [aria-current=page] { color:var(--accent); background:var(--tint); font-weight:700 }
+.beta-row { flex-wrap:wrap; margin:.45rem 0; font-size:.85rem }
+.beta-row .form-input { flex:1 1 118px; min-width:0 }
+.beta-row input,.beta-row select { color:inherit; background:var(--paper); border:1px solid var(--line); padding:.42rem; min-width:0; max-width:100%; border-radius:8px; accent-color:var(--accent) }
+.beta-field,.beta-check { font-size:.875rem; margin:.8rem 0; display:block }
+.beta-field .form-input { margin-top:.4rem }
+.hub-facets { margin-bottom:.8rem; font-size:.85rem; color:var(--muted) }
+.hub-tag { display:inline-block; margin-left:.4rem; font-size:.73rem; font-weight:500 }
+.hub-facets summary,.detail-section summary { cursor:pointer; padding:.3rem 0; font-weight:600 }
+.hub-page h2 { margin:1.1rem 0 .6rem; font-size:1rem }
+.hub-lead { padding:1.1rem; border-radius:16px; background:var(--tint); color:var(--accent); line-height:1.8; margin-bottom:.55rem }
+.hub-card,.hub-metrics div { border:1px solid var(--line); border-radius:14px; background:var(--paper); padding:.85rem; margin:.55rem 0 }
+.hub-card button:first-child { flex:1; min-width:0; text-align:left; overflow-wrap:anywhere }
+.hub-card img { width:44px; height:60px; border-radius:7px; object-fit:cover }
+.hub-card small,.hub-metrics small,.hub-calendar small { display:block; color:var(--muted); margin:.27rem 0; font-size:.78rem; line-height:1.55; white-space:pre-wrap }
+.hub-card strong { font-size:.95rem }
+.hub-rank { width:100%; text-align:left; justify-content:space-between; padding:.65rem 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
+.hub-rank strong,.hub-rank small { flex:none; color:var(--accent) }
+.hub-metrics,.hub-calendar { display:grid; gap:.4rem; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); margin-bottom:.75rem }
+.hub-metrics div { margin:0; padding:.65rem }
+.hub-metrics b { font-size:1.15rem }
+.hub-calendar { grid-template-columns:repeat(7,1fr); text-align:center; gap:.25rem }
+.hub-calendar button { min-height:3rem; border-radius:9px; font-size:.85rem; background:var(--tint); font-variant-numeric:tabular-nums }
+.hub-calendar button:disabled { background:transparent; cursor:default; color:var(--muted) }
+.hub-calendar button small { margin:0; font-size:.66rem; color:inherit }
+.hub-calendar .heat-2 { background:#fcacba; color:#581426 }
+.hub-calendar .heat-3 { background:#e35d77; color:#fff }
+.hub-calendar .heat-4 { background:#b92a4d; color:#fff }
+.episode-item .ep-tag { font-size:.8rem; padding:.38rem .55rem; width:100% }
+.sequel-card { outline:2px solid var(--accent) }
+#exportChoiceModal .paste-modal { max-height:90dvh; overflow:auto }
+#exportChoiceModal button.import-choice { width:100%; color:inherit }
+@media(max-width:480px){.hub-metrics { grid-template-columns:repeat(3,minmax(0,1fr)) }.hub-metrics b { font-size:.95rem }.hub-nav button { font-size:.79rem }}
+.merge-items { max-height:40vh; overflow:auto; margin:.6rem 0; overflow-wrap:anywhere }
+.merge-row { padding:.6rem; border-bottom:1px solid var(--line); background:var(--paper); color:inherit; font-size:.8rem }
+.merge-row p { white-space:pre-wrap; max-height:8rem; overflow:auto; color:var(--muted) }
+.settings-hint a { color:var(--accent) }
+.today-pick { border:1px solid var(--line); border-radius:14px; padding:.35rem 1rem; background:var(--paper) }
+.today-pick .beta-row,.dialog-top { display:flex; align-items:center; justify-content:space-between; gap:.5rem }
+.today-pick .hub-card { border:0; border-top:1px solid var(--line); padding:.65rem 0 0; border-radius:0 }
+.today-pick button:disabled,.detail-order button:disabled,.bili-preview button:disabled { opacity:.55; cursor:default }
+.detail-order { padding:.85rem 0; border-bottom:1px solid var(--line) }
+.detail-order summary,.bili-paste summary { cursor:pointer; font-size:.9rem }
+.detail-order ol { padding:0; margin:.5rem 0 }
+.detail-order li { list-style:none; display:flex; align-items:center; gap:.45rem; font-size:.86rem; padding:.25rem 0 }
+.detail-order li span { flex:1 }
+.detail-order li button { border:0; border-radius:10px; background:var(--tint); color:var(--accent); width:2.5rem; height:2.5rem; font-size:1.15rem; cursor:pointer }
+.detail-order li button:disabled { background:none; color:var(--muted) }
+[data-detail-section] .detail-section:empty { display:none }
+.credit-link { cursor:pointer; border:0; font:inherit; padding:.15rem 0; color:var(--accent); background:none; text-align:left; overflow-wrap:anywhere; text-decoration:underline; text-underline-offset:.2em; text-decoration-thickness:1px }
+.dialog-top { margin-bottom:.75rem }
+.dialog-top h2 { margin:0; overflow-wrap:anywhere }
+.dialog-top button { flex:none }
+#importBiliChoice { width:100%; background:transparent; font-family:inherit }
+#importBiliChoice:hover { background:var(--tint); color:var(--accent) }
+.today-pick .beta-row { justify-content:flex-start }
+.today-pick #randomWatch { margin-left:auto }
+.toast-dismissible { display:flex; align-items:center; pointer-events:auto; width:max-content; max-width:calc(100% - 1.5rem); overflow-wrap:anywhere; padding:.4rem .5rem .4rem 1rem }
+.toast-dismissible button { flex:none; min-height:2.25rem }
+.toast-close { font-size:1.4rem; color:inherit; background:none; border:none; cursor:pointer; width:2.5rem; margin-left:.25rem }
+.bili-paste { margin:1rem 0; color:var(--muted) }
+.bili-paste textarea { margin:.5rem 0 }
+.bili-scroll { max-height:38vh; overflow:auto; overscroll-behavior:contain; margin:.5rem 0; border:1px solid var(--line); border-radius:10px }
+.bili-group label { display:flex; align-items:center; padding:.65rem; gap:.5rem; font-size:.84rem; cursor:pointer }
+.bili-group label:first-child { font-weight:600; color:var(--accent); background:var(--tint); position:sticky; top:0 }
+.bili-group input { accent-color:var(--accent); width:1rem; height:1rem; flex:none }
+.bili-group span { flex:1; overflow-wrap:anywhere }
+.bili-group small { color:var(--muted) }
+.bili-preview .beta-row { justify-content:flex-end }
+.data-dialog .beta-field[hidden], .data-dialog [data-skip][hidden] { display:none }
+.match-results { max-height:34vh; overflow:auto; overscroll-behavior:contain }
+.match-results .hub-rank { font-size:.85rem }
+.match-results small { display:block; line-height:1.5 }
+.match-results span small { color:var(--muted) }
+.match-results + .beta-row { justify-content:flex-end }
+.settings-row [data-metadata-job] { flex:none }
+.metadata-scope { display:flex; gap:.45rem; align-items:center; cursor:pointer }
+.metadata-scope input { flex:none; accent-color:var(--accent) }
+.sync-settings-stack .sync-actions button { flex:1 1 auto; min-height:2.6rem; justify-content:center; text-align:center }
+#metadataProgress:not(:empty) { color:var(--accent); font-variant-numeric:tabular-nums }
+#manualBackups .backup-row > div { flex:1 }
+#manualBackups .backup-row button { flex:none }

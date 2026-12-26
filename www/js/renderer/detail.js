@@ -2,6 +2,8 @@
 // 渲染层 · 详情页 - Anime Tracker
 // ============================================================
 
+import { detailOrder } from '../detail-order.js';
+import { creditLink, studios } from '../credits.js';
 import { STATUS_CONFIG, TYPE_CONFIG, WEEK_DAYS } from '../constants.js';
 import { getCurrentAnime, state } from '../store.js';
 import { escHtml, renderEditableStars, safeImageUrl } from '../utils.js';
@@ -17,13 +19,110 @@ export function renderDetailPage() {
         return renderListPage();
     }
 
-    const progress = anime.totalEpisodes > 0
-        ? (anime.currentEpisode / anime.totalEpisodes) * 100
-        : 0;
     const statusConfig = STATUS_CONFIG[anime.status] || STATUS_CONFIG.want;
     const showYucTime = hasYucSeasonData(anime.airDate);
     const metadata = getLibraryMetadata(anime);
 
+    const sections = {
+        collection: `
+            ${anime.tags?.length || anime.folders?.length || anime.planDate ? `<div class="beta-row">
+            ${(anime.tags || []).map(tag => `<small class="hub-tag" style="color:${anime.tagColor || '#e94560'}">${escHtml(tag)}</small>`).join('')}
+            ${anime.folders?.length ? '收藏夹：' + escHtml(anime.folders.join(' · ')) : ''}
+            ${anime.planDate ? '补番计划：' + anime.planDate : ''}
+            </div>` : ''}
+            ${anime.status === 'completed' ? '<button class="btn btn-primary" id="rewatch">开始重看</button>' : ''}
+            ${anime.history?.length ? `<details class="detail-section"><summary>历次观看 · 当前第 ${anime.history.length+1} 轮</summary>
+                ${anime.history.map((r,i) => `<details><summary>第 ${i+1} 轮 · ${r.startDate || '未知'} 至 ${r.completedDate || '未知'} · ${'★'.repeat(r.rating)}</summary>
+                <p>${escHtml(r.review)}</p>
+                ${Object.entries(r.episodeNotes).map(([ep,n]) => `<p>第 ${ep} 集　${'★'.repeat(n.rating)} ${escHtml(n.tags?.join(' '))} ${escHtml(watchedAtToLocalInput(n.watchedAt))}<br>${escHtml(n.note)}</p>`).join('')}</details>`).join('')}
+            </details>` : ''}`,
+        series: `
+            <div id="seriesLinks">${relatedLinks(anime)}</div>`,
+        summary: state.settings.showAnimeDetails && `
+            <div id="bangumiDetail" class="detail-section">${renderSavedBangumiDetail(metadata)}</div>`,
+        actors: state.settings.showAnimeDetails && `
+            <div id="actorDetail" class="detail-section">${metadata.actors?.length ? `<h2 class="detail-section-title">声优</h2>${metadata.actors.map(name => creditLink('actors',name)).join('、')}` : ''}</div>`,
+        staff: state.settings.showAnimeDetails && `
+            <div id="yucDetail" class="detail-section">${showYucTime ? renderStaffInformation(metadata.staff) : ''}</div>`,
+        info: `
+            <div class="detail-section">
+                <h2 class="detail-section-title">基本信息</h2>
+                ${anime.airDate ? `
+                    <div class="info-row">
+                        <span class="info-label">放送日期</span>
+                        <span>${anime.airDate}</span>
+                    </div>
+                ` : ''}
+                ${anime.type === 'chasing' ? `
+                    <div class="info-row">
+                        <span class="info-label">更新时间</span>
+                        <span>${anime.updateWeekDay ? WEEK_DAYS[anime.updateWeekDay] : '-'}${showYucTime && anime.updateTime ? ` ${escHtml(anime.updateTime)}` : ''}${showYucTime && anime.updatePeriod ? `（${escHtml(anime.updatePeriod)}）` : ''}</span>
+                    </div>
+                ` : `
+                    ${anime.startDate ? `
+                        <div class="info-row">
+                            <span class="info-label">开始观看</span>
+                            <span>${anime.startDate}</span>
+                        </div>
+                    ` : ''}
+                    ${anime.completedDate && anime.status !== 'dropped' ? `
+                        <div class="info-row">
+                            <span class="info-label">看完日期</span>
+                            <span>${anime.completedDate}</span>
+                        </div>
+                    ` : ''}
+                `}
+            </div>`,
+        progress: `
+            <div class="detail-section">
+                <h2 class="detail-section-title">观看进度</h2>
+                <div class="progress-control">
+                    <button class="progress-btn progress-btn-minus" id="progressMinus">−</button>
+                    <div class="progress-display">
+                        <div>
+                            <span class="progress-current">${anime.currentEpisode}</span>
+                            <span class="progress-total">/${anime.totalEpisodes || '?'}</span>
+                        </div>
+                        <div class="progress-label">集数</div>
+                    </div>
+                    <button class="progress-btn progress-btn-plus" id="progressPlus">+</button>
+                </div>
+            </div>`,
+        status: `
+            <div class="detail-section">
+                <h2 class="detail-section-title">观看状态</h2>
+                <div class="status-grid">
+                    ${Object.entries(STATUS_CONFIG).filter(([s]) => s !== 'want' && s !== 'completed').map(([status, config]) => `
+                        <button class="status-option ${anime.status === status ? `active-${status}` : ''}" data-status="${status}">
+                            ${config.label}
+                        </button>
+                    `).join('')}
+                </div>
+            </div>`,
+        episodes: `
+            <div class="episode-notes-toolbar">
+                <button type="button" class="btn btn-secondary" id="jumpToCurrentEpisode" ${anime.currentEpisode > 0 ? '' : 'disabled'}>跳到当前集${anime.currentEpisode > 0 ? `（第 ${anime.currentEpisode} 集）` : ''}</button>
+            </div>
+            <details class="detail-section episode-notes-section" id="episodeNotesSection" ${state.settings.episodeNotesCollapsed ? '' : 'open'}>
+                <summary class="episode-notes-summary">
+                    <h2 class="detail-section-title">📋 集数记录</h2>
+                    <span class="episode-notes-toggle"><span class="episode-notes-open-label">收起</span><span class="episode-notes-closed-label">展开</span><span class="episode-notes-chevron" aria-hidden="true">⌄</span></span>
+                </summary>
+                <p class="episode-notes-hint">仅显示已观看集数。输入后自动保存，点击已选星级可取消评分；历史观看时间可手动补充。</p>
+                <div id="episodeNotes">
+                    ${renderEpisodeNotes(anime)}
+                </div>
+            </details>`,
+        review: `
+            <div class="detail-section">
+                <h2 class="detail-section-title">观后感</h2>
+                <textarea
+                    class="form-input form-textarea"
+                    id="detailReview"
+                    placeholder="写下你的观后感..."
+                >${escHtml(anime.review || '')}</textarea>
+            </div>`,
+    };
     return `
         <header class="header">
             <div class="header-content">
@@ -55,96 +154,14 @@ export function renderDetailPage() {
                 </div>
             </div>
 
-            <!-- Bangumi 详情区域（通过 JS 异步加载） -->
-            ${state.settings.showAnimeDetails ? `
-                <div id="bangumiDetail" class="detail-section">${renderSavedBangumiDetail(metadata)}</div>
-                <div id="yucDetail" class="detail-section">${showYucTime ? renderStaffInformation(metadata.staff) : ''}</div>
-            ` : ''}
-
-            <div class="detail-section">
-                <h2 class="detail-section-title">基本信息</h2>
-                ${anime.airDate ? `
-                    <div class="info-row">
-                        <span class="info-label">放送日期</span>
-                        <span>${anime.airDate}</span>
-                    </div>
-                ` : ''}
-                ${anime.type === 'chasing' ? `
-                    <div class="info-row">
-                        <span class="info-label">更新时间</span>
-                        <span>${anime.updateWeekDay ? WEEK_DAYS[anime.updateWeekDay] : '-'}${showYucTime && anime.updateTime ? ` ${escHtml(anime.updateTime)}` : ''}${showYucTime && anime.updatePeriod ? `（${escHtml(anime.updatePeriod)}）` : ''}</span>
-                    </div>
-                ` : `
-                    ${anime.startDate ? `
-                        <div class="info-row">
-                            <span class="info-label">开始观看</span>
-                            <span>${anime.startDate}</span>
-                        </div>
-                    ` : ''}
-                    ${anime.completedDate && anime.status !== 'dropped' ? `
-                        <div class="info-row">
-                            <span class="info-label">看完日期</span>
-                            <span>${anime.completedDate}</span>
-                        </div>
-                    ` : ''}
-                `}
-            </div>
-
-            <div class="detail-section">
-                <h2 class="detail-section-title">观看进度</h2>
-                <div class="progress-control">
-                    <button class="progress-btn progress-btn-minus" id="progressMinus">−</button>
-                    <div class="progress-display">
-                        <div>
-                            <span class="progress-current">${anime.currentEpisode}</span>
-                            <span class="progress-total">/${anime.totalEpisodes}</span>
-                        </div>
-                        <div class="progress-label">集数</div>
-                    </div>
-                    <button class="progress-btn progress-btn-plus" id="progressPlus">+</button>
-                </div>
-            </div>
-
-            <div class="detail-section">
-                <h2 class="detail-section-title">观看状态</h2>
-                <div class="status-grid">
-                    ${Object.entries(STATUS_CONFIG).filter(([s]) => s !== 'want' && s !== 'completed').map(([status, config]) => `
-                        <button class="status-option ${anime.status === status ? `active-${status}` : ''}" data-status="${status}">
-                            ${config.label}
-                        </button>
-                    `).join('')}
-                </div>
-            </div>
-
-            <div class="episode-notes-toolbar">
-                <button type="button" class="btn btn-secondary" id="jumpToCurrentEpisode" ${anime.currentEpisode > 0 ? '' : 'disabled'}>跳到当前集${anime.currentEpisode > 0 ? `（第 ${anime.currentEpisode} 集）` : ''}</button>
-            </div>
-            <details class="detail-section episode-notes-section" id="episodeNotesSection" ${state.settings.episodeNotesCollapsed ? '' : 'open'}>
-                <summary class="episode-notes-summary">
-                    <h2 class="detail-section-title">📋 集数记录</h2>
-                    <span class="episode-notes-toggle"><span class="episode-notes-open-label">收起</span><span class="episode-notes-closed-label">展开</span><span class="episode-notes-chevron" aria-hidden="true">⌄</span></span>
-                </summary>
-                <p class="episode-notes-hint">仅显示已观看集数。输入后自动保存，点击已选星级可取消评分；历史观看时间可手动补充。</p>
-                <div id="episodeNotes">
-                    ${renderEpisodeNotes(anime)}
-                </div>
-            </details>
-
-            <div class="detail-section">
-                <h2 class="detail-section-title">观后感</h2>
-                <textarea
-                    class="form-input form-textarea"
-                    id="detailReview"
-                    placeholder="写下你的观后感..."
-                >${escHtml(anime.review || '')}</textarea>
-            </div>
+            ${detailOrder(state.settings.detailOrder).map(key => sections[key] ? `<div data-detail-section="${key}">${sections[key]}</div>` : '').join('')}
         </div>
     `;
 }
 
 /** 渲染单集记录 */
 export function renderEpisodeNotes(anime) {
-    const watched = Math.min(anime.totalEpisodes || 0, Math.max(0, anime.currentEpisode || 0));
+    const watched = Math.min(anime.totalEpisodes || 10000, Math.max(0, anime.currentEpisode || 0));
     if (watched === 0) return '<div class="episode-notes-hint">还没有观看记录，增加观看进度后即可记录这一集的感想。</div>';
     const notes = anime.episodeNotes || {};
     let html = '<div class="episode-list">';
@@ -164,6 +181,7 @@ export function renderEpisodeNotes(anime) {
                     <input type="datetime-local" class="form-input ep-watched-at" id="episodeWatchedAt${i}" data-episode-watched-at value="${escHtml(watchedAtToLocalInput(ep.watchedAt))}" aria-label="第 ${i} 集观看时间">
                     <span class="ep-watched-at-hint">${ep.watchedAt ? '' : '待补充'}</span>
                 </div>
+                <input class="form-input ep-tag" data-ep-tags placeholder="集标签，如 神回、作画优秀" value="${escHtml(ep.tags?.join('，'))}">
                 <textarea class="ep-note-input" id="episodeNote${i}" rows="1" maxlength="10000" placeholder="写下这一集的感想...">${escHtml(ep.note || '')}</textarea>
             </div>
         `;
@@ -197,7 +215,19 @@ export function renderStaffInformation(staff = {}) {
     return `
         <div class="yuc-detail-header"><h2 class="detail-section-title">制作信息</h2></div>
         <div class="yuc-staff-grid">${fields.map(([label, value]) => `
-            <div class="yuc-staff-row"><span class="info-label">${label}</span><span>${escHtml(value)}</span></div>
+            <div class="yuc-staff-row"><span class="info-label">${label}</span><span>${label === '动画制作' ? studios(value).map(name => creditLink('animationStudio',name)).join('、') : escHtml(value)}</span></div>
         `).join('')}</div>
     `;
+}
+export function relatedLinks(anime) {
+    const related = state.settings.showAnimeDetails ? anime.metadata?.related || [] : [];
+    const items = state.animeList.filter(a => a.id !== anime.id && (
+        (a.series && a.series === anime.series) || related.some(r => r.id === a.bgmId) ||
+        (state.settings.showAnimeDetails && a.metadata?.related?.some(r => r.id === anime.bgmId))));
+    const remote = related.filter(r => !items.some(a => a.bgmId === r.id));
+    if (!items.length && !remote.length && !anime.series) return '';
+    return `<details class="detail-section"><summary>系列与关联作品 · ${escHtml(anime.series || items.length+remote.length)}</summary>
+        ${items.map(a=>`<button class="hub-rank" data-series="${escHtml(a.id)}">${escHtml(a.title)}<small>${a.currentEpisode}/${a.totalEpisodes || '?'}</small></button>`).join('')}
+        ${remote.map(r=>`<button class="hub-rank" data-related="${escHtml(r.id)}">${escHtml(r.relation)} · ${escHtml(r.title)}<small>加入想看</small></button>`).join('')}
+        </details>`;
 }

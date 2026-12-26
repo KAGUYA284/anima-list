@@ -2,8 +2,10 @@
 // 事件处理 · 表单页（添加/编辑） - Anime Tracker
 // ============================================================
 
+import { labels } from '../data.js';
+import { findMatch } from '../identity.js';
 import { WEEK_DAYS } from '../constants.js';
-import { deriveStatus } from '../core.js';
+import { deriveStatus, mainEpisodeCount } from '../core.js';
 import { getBangumiSubject, getYucAnime, searchBangumi } from '../api.js';
 import { addAnime, setState, state, updateAnime } from '../store.js';
 import { escHtml, getWeekDayFromDate, showToast } from '../utils.js';
@@ -13,6 +15,13 @@ import { updateFormRatingUI, updateFormStatusUI, updateFormTypeUI } from '../ren
 /** 绑定表单页事件 */
 export function attachFormEvents(anime) {
     const isEdit = !!anime;
+    const field = id => document.getElementById(id);
+    const lock = key => document.querySelector('[data-lock="' + key + '"]');
+    const inputs = { formTitle:'title', formTotal:'totalEpisodes', formAirDate:'airDate', formBingeAirDate:'airDate', formUpdateWeekDay:'updateWeekDay', formUpdateTime:'updateTime' };
+    for (const [id, key] of Object.entries(inputs)) field(id).addEventListener('input', event => {
+        if (event.isTrusted) lock(key).checked = true;
+    });
+    field('unlockAll').onclick = () => document.querySelectorAll('[data-lock]').forEach(el => { el.checked = false; });
     let formData = {
         status: anime?.status || 'watching',
         rating: anime?.rating || 0,
@@ -42,7 +51,7 @@ export function attachFormEvents(anime) {
     function syncChasingWeekdayFromDate(force = false) {
         if (!formAirDate || !formUpdateWeekDay) return;
         const weekday = getWeekDayFromDate(formAirDate.value);
-        if (weekday && (force || !formUpdateWeekDay.value)) {
+        if (weekday && !lock("updateWeekDay").checked && (force || !formUpdateWeekDay.value)) {
             formUpdateWeekDay.value = String(weekday);
             updateChasingWeekdayHint('date');
         } else {
@@ -68,7 +77,7 @@ export function attachFormEvents(anime) {
     const formTotal = document.getElementById('formTotal');
 
     function getTotal() {
-        return Math.max(1, parseInt(formTotal.value) || 1);
+        return Math.min(10000, Math.max(1, parseInt(formTotal.value) || 10000));
     }
 
     function getCurrent() {
@@ -81,7 +90,7 @@ export function attachFormEvents(anime) {
     }
 
     function buildWheel(scrollToVal) {
-        const total = getTotal();
+        const total = formTotal.value ? getTotal() : Math.min(10000, getCurrent() + 100);
         let html = '';
         for (let i = 0; i <= total; i++) {
             html += `<div class="episode-picker-item" data-ep="${i}">${i}</div>`;
@@ -174,7 +183,9 @@ export function attachFormEvents(anime) {
     // ======== 类型切换 ========
     document.querySelectorAll('[data-form-type]').forEach(btn => {
         btn.addEventListener('click', () => {
+            const sharedDate = field(formData.type === 'binge' ? 'formBingeAirDate' : 'formAirDate').value;
             formData.type = btn.dataset.formType;
+            field('formBingeAirDate').value = field('formAirDate').value = sharedDate;
             updateFormTypeUI(formData.type);
         });
     });
@@ -206,22 +217,18 @@ export function attachFormEvents(anime) {
             return;
         }
 
-        const duplicate = state.animeList.find(a => a.title === title && a.id !== anime?.id);
-        if (duplicate) {
-            alert(`番剧「${title}」已存在，不能重复添加`);
-            return;
-        }
-
-        const totalEpisodes = Math.max(1, parseInt(document.getElementById('formTotal').value) || 1);
-        const currentEpisode = Math.min(totalEpisodes, Math.max(0, parseInt(document.getElementById('formCurrent').value) || 0));
+        const totalEpisodes = formTotal.value ? Number(formTotal.value) : 0;
+        if (formTotal.value && (!Number.isInteger(totalEpisodes) || totalEpisodes < 1 || totalEpisodes > 10000)) return alert('总集数应为 1–10000，未知时留空');
+        if (totalEpisodes && Object.keys(anime?.episodeNotes || {}).some(n => Number(n) > totalEpisodes)) return alert('已保存更高集数的笔记，请先核对总集数');
+        const currentEpisode = Math.min(totalEpisodes || 10000, Math.max(0, getCurrent()));
         const review = document.getElementById('formReview').value;
 
         let airDate = '';
         let updateWeekDay = '';
         let updateTime = '';
         let updatePeriod = '';
-        let completedDate = '';
-        let startDate = '';
+        let completedDate = anime?.completedDate || '';
+        let startDate = anime?.startDate || '';
 
         if (formData.type === 'chasing') {
             airDate = document.getElementById('formAirDate')?.value || '';
@@ -260,13 +267,22 @@ export function attachFormEvents(anime) {
             yucKey: selectedBgmId === anime?.bgmId ? anime?.yucKey || '' : '',
         };
 
+        for (const key of ['aliases', 'tags', 'folders']) data[key] = labels(field('edit-' + key).value);
+        data.skipDates = labels(field('skipDates').value);
+        if (data.skipDates.some(d => !/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(Date.parse(d)) || new Date(d).toISOString().slice(0,10) !== d)) return alert('休播日期请按 YYYY-MM-DD 填写');
+        for (const key of ['series','planDate','tagColor']) data[key] = field(key).value;
+        data.locks = [...document.querySelectorAll('[data-lock]:checked')].map(el => el.dataset.lock);
+        const duplicate = findMatch(state.animeList.filter(a => a.id !== anime?.id), data);
+        if (duplicate) return alert('已存在《' + duplicate.title + '》' + (duplicate.airDate || '') + '，请核对条目及季度');
+        const stamp = !field('unknownTime').checked || currentEpisode - (anime?.currentEpisode || 0) === 1;
         if (isEdit) {
-            updateAnime(anime.id, data, { render: false });
+            if (!updateAnime(anime.id, data, { render: false, stamp })) return;
             setState({
                 currentPage: 'list',
                 currentAnimeId: null
             });
         } else {
+            if (stamp) data.episodeNotes = Object.fromEntries(Array.from({length:currentEpisode}, (_,i) => [i+1,{watchedAt:new Date().toISOString()}]));
             addAnime(data);
         }
     });
@@ -329,14 +345,19 @@ export function attachFormEvents(anime) {
                     try {
                         const detail = await getBangumiSubject(id);
                         if (!detail) throw new Error('No data');
+                        if (!item.isConnected || selectedBgmId !== id) return;
+                        lock('title').checked = false;
                         selectedTitleJp = detail.name || '';
 
                         document.getElementById('formTitle').value = detail.name_cn || detail.name;
                         const ftEl = document.getElementById('formTotal');
-                        ftEl.value = detail.total_episodes || 12;
+                        if (!lock('totalEpisodes').checked) ftEl.value = mainEpisodeCount(detail) || '';
                         ftEl.dispatchEvent(new Event('input', { bubbles: true }));
 
-                        if (detail.date) {
+                        if (!lock('updateWeekDay').checked) formUpdateWeekDay.value = '';
+                        if (!lock('updateTime').checked) formUpdateTime.value = '';
+                        if (!lock('airDate').checked) {
+                            field('formAirDate').value = field('formBingeAirDate').value = detail.date || '';
                             const isChasing = (formData.type || 'chasing') === 'chasing';
                             if (isChasing) {
                                 const airDateInput = document.getElementById('formAirDate');
@@ -357,13 +378,14 @@ export function attachFormEvents(anime) {
                                     titleJp: detail.name || '',
                                     airDate: detail.date || '',
                                 });
+                                if (!item.isConnected || selectedBgmId !== id) return;
                                 if (yuc?.schedule) {
                                     const airDateInput = document.getElementById('formAirDate');
-                                    if (airDateInput && yuc.schedule.airDate) airDateInput.value = yuc.schedule.airDate;
-                                    if (formUpdateWeekDay && yuc.schedule.updateWeekDay) {
+                                    if (!lock('airDate').checked && airDateInput && yuc.schedule.airDate) airDateInput.value = yuc.schedule.airDate;
+                                    if (!lock('updateWeekDay').checked && formUpdateWeekDay && yuc.schedule.updateWeekDay) {
                                         formUpdateWeekDay.value = String(yuc.schedule.updateWeekDay);
                                     }
-                                    if (formUpdateTime) formUpdateTime.value = yuc.schedule.updateTime || '';
+                                    if (!lock('updateTime').checked && formUpdateTime) formUpdateTime.value = yuc.schedule.updateTime || '';
                                     formData.updatePeriod = yuc.schedule.updatePeriod || updatePeriodFromTime(yuc.schedule.updateTime);
                                     updateChasingWeekdayHint('yuc');
                                     yucMatched = true;

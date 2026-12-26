@@ -16,13 +16,17 @@ function remoteData(row: SyncRow | null) {
     };
 }
 
-async function currentRow(c: Context<AppEnv>) {
-    return c.env.DB.prepare('SELECT * FROM user_sync WHERE user_id = ?').bind(c.get('userId')).first<SyncRow>();
+function syncTable(c: Context<AppEnv>) {
+    return c.req.path.endsWith('/manual') ? 'user_manual_save' : 'user_sync';
 }
 
-sync.get('/', async c => c.json({ success: true, data: remoteData(await currentRow(c)) }));
+async function currentRow(c: Context<AppEnv>) {
+    return c.env.DB.prepare(`SELECT * FROM ${syncTable(c)} WHERE user_id = ?`).bind(c.get('userId')).first<SyncRow>();
+}
 
-sync.put('/', async c => {
+sync.on('GET', ['/', '/manual'], async c => c.json({ success: true, data: remoteData(await currentRow(c)) }));
+
+sync.on('PUT', ['/', '/manual'], async c => {
     if (!String(c.req.header('Content-Type') || '').toLowerCase().startsWith('application/json')) {
         return c.json({ success: false, error: { code: 'INVALID_CONTENT_TYPE', message: '请求格式错误' } }, 415);
     }
@@ -34,16 +38,20 @@ sync.put('/', async c => {
         const code = error instanceof Error ? error.message : 'INVALID_REQUEST';
         return requestError(c, code, code === 'SNAPSHOT_TOO_LARGE' ? 413 : 400);
     }
+    const table = syncTable(c);
+    if (table === 'user_manual_save' && (!Array.isArray(input.snapshot.records) || !input.snapshot.records.length)) {
+        return requestError(c, 'EMPTY_MANUAL_SAVE', 400);
+    }
     const userId = c.get('userId');
     const current = await currentRow(c);
     const decision = writeDecision(current?.revision || 0, input.baseRevision);
     if (decision === 'conflict') return conflict(c, current);
     const serialized = JSON.stringify(input.snapshot);
-    const hash = await snapshotHash(input.snapshot);
+    const hash = table === 'user_sync' ? await snapshotHash(input.snapshot) : null;
     const now = Date.now();
     if (decision === 'create') {
         try {
-            await c.env.DB.prepare(`INSERT INTO user_sync
+            await c.env.DB.prepare(`INSERT INTO ${table}
                 (user_id, anime_data, data_version, app_version, revision, client_updated_at, server_updated_at, data_hash)
                 VALUES (?, ?, ?, ?, 1, ?, ?, ?)`)
                 .bind(userId, serialized, input.dataVersion, input.appVersion || null, input.clientUpdatedAt, now, hash).run();
@@ -51,7 +59,7 @@ sync.put('/', async c => {
         } catch { return conflict(c, await currentRow(c)); }
     }
     const nextRevision = input.baseRevision + 1;
-    const result = await c.env.DB.prepare(`UPDATE user_sync SET anime_data = ?, data_version = ?, app_version = ?,
+    const result = await c.env.DB.prepare(`UPDATE ${table} SET anime_data = ?, data_version = ?, app_version = ?,
         revision = ?, client_updated_at = ?, server_updated_at = ?, data_hash = ? WHERE user_id = ? AND revision = ?`)
         .bind(serialized, input.dataVersion, input.appVersion || null, nextRevision, input.clientUpdatedAt, now, hash, userId, input.baseRevision).run();
     if (!result.meta.changes) return conflict(c, await currentRow(c));
@@ -60,6 +68,7 @@ sync.put('/', async c => {
 
 function requestError(c: Context<AppEnv>, code: string, status: 400 | 413) {
     const messages: Record<string, string> = {
+        EMPTY_MANUAL_SAVE: '本地列表为空，不可手动存档',
         SNAPSHOT_TOO_LARGE: '同步快照超过 1 MB 限制', UNSUPPORTED_DATA_VERSION: '数据版本不兼容',
     };
     return c.json({ success: false, error: { code, message: messages[code] || '同步数据格式错误' } }, status);

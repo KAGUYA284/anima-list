@@ -2,6 +2,7 @@
 // 渲染层 · 列表页 - Anime Tracker
 // ============================================================
 
+import { navigation, facets } from './hub.js';
 import { QUARTER_ORDER, STATUS_CONFIG, TYPE_CONFIG, WEEK_DAYS } from '../constants.js';
 import { getBangumiImageUrl, getBangumiSubject, getCachedBangumiSubject, hydrateBangumiImages } from '../api.js';
 import { buildGroups } from '../grouping.js';
@@ -44,6 +45,7 @@ export function renderListPage() {
             </div>
         </header>
 
+        ${navigation()}
         ${renderFilterBar()}
 
         <div class="search-bar">
@@ -51,14 +53,15 @@ export function renderListPage() {
                 type="text"
                 class="form-input"
                 id="searchInput"
-                placeholder="搜索番剧..."
+                placeholder="搜索番剧、别名、拼音、标签或声优"
                 value="${escHtml(state.searchQuery)}"
                 style="width:100%;max-width:800px;margin:0 auto;display:block;padding:0.4375rem 0.75rem;font-size:0.875rem;"
             >
         </div>
 
         <main class="main-content">
-            ${filtered.length === 0 ? renderEmptyState() : renderAnimeList(filtered)}
+            ${facets()}
+            ${filtered.length === 0 && state.animeList.length ? '<p class="settings-hint">没有符合筛选条件的作品</p>' : filtered.length === 0 ? renderEmptyState() : renderAnimeList(filtered)}
         </main>
     `;
 }
@@ -120,7 +123,7 @@ function renderAnimeList(animeList) {
         html += `<div class="year-header" data-toggle="year" data-target="${yearId}">`;
         html += `<span class="toggle-icon${yearCollapsed ? ' collapsed' : ''}" id="${yearId}-icon">▼</span>`;
         html += `${year}年<span style="color:#9ca3af;font-weight:400;font-size:0.75rem;margin-left:0.375rem;">${yearTotal}</span></div>`;
-        html += `<div class="collapsible-content${yearCollapsed ? ' collapsed' : ''}" id="${yearId}" style="max-height:${yearCollapsed ? '0px' : '9999px'};">`;
+        html += `<div class="collapsible-content${yearCollapsed ? ' collapsed' : ''}" id="${yearId}" style="max-height:${yearCollapsed ? '0px' : 'none'};">`;
 
         const quartersInYear = Object.keys(groups[year]).sort((a, b) => {
             return QUARTER_ORDER.indexOf(a) - QUARTER_ORDER.indexOf(b);
@@ -133,7 +136,7 @@ function renderAnimeList(animeList) {
                 html += `<span class="toggle-icon${qCollapsed ? ' collapsed' : ''}" id="${qId}-icon">▼</span>`;
                 html += `${quarter}<span style="color:#9ca3af;font-weight:400;font-size:0.6875rem;margin-left:0.375rem;">${groups[year][quarter].length}</span></div>`;
             }
-            html += `<div class="collapsible-content${qCollapsed ? ' collapsed' : ''}" id="${qId}" style="max-height:${qCollapsed ? '0px' : '9999px'};">`;
+            html += `<div class="collapsible-content${qCollapsed ? ' collapsed' : ''}" id="${qId}" style="max-height:${qCollapsed ? '0px' : 'none'};">`;
             const chasing = [];
             const binge = [];
             groups[year][quarter].forEach(anime => {
@@ -193,13 +196,13 @@ function renderAnimeCard(anime) {
                     <img class="card-cover-img" data-library-id="${escHtml(anime.id)}" data-library-pending="true" data-direct-src="${escHtml(cachedCover)}" alt="" loading="lazy" style="display:none;">
                 </div>
                 <div class="card-cover-info">
-                    <div class="card-title">${escHtml(anime.title)}</div>
+                    <div class="card-title">${escHtml(anime.title)}${anime.tags?.length ? `<small class="hub-tag" style="color:${anime.tagColor || '#de4562'}">${escHtml(anime.tags.join(' · '))}</small>` : ''}</div>
                     <div class="card-meta">
                         <span class="status-badge ${statusConfig.class}">${statusConfig.label}</span>
                         ${anime.type === 'chasing' && anime.updateWeekDay ? `<span class="weekday-tag">${WEEK_DAYS[anime.updateWeekDay]}${showYucTime && anime.updateTime ? ` ${escHtml(anime.updateTime)}` : ''}${showYucTime && anime.updatePeriod ? `（${escHtml(anime.updatePeriod)}）` : ''}</span>` : ''}
                     </div>
                     <div class="card-progress-cover">
-                        <span class="progress-text">${anime.currentEpisode}/${anime.totalEpisodes}</span>
+                        <span class="progress-text">${anime.currentEpisode}/${anime.totalEpisodes || '?'}</span>
                         <div class="progress-bar">
                             <div class="progress-fill" style="width: ${progress}%;"></div>
                         </div>
@@ -214,7 +217,7 @@ function renderAnimeCard(anime) {
         <div class="anime-card" data-id="${escHtml(anime.id)}">
             <div class="card-info">
                 <div style="display:flex;align-items:center;gap:0.5rem;">
-                    <div class="card-title">${escHtml(anime.title)}</div>
+                    <div class="card-title">${escHtml(anime.title)}${anime.tags?.length ? `<small class="hub-tag" style="color:${anime.tagColor || '#de4562'}">${escHtml(anime.tags.join(' · '))}</small>` : ''}</div>
                     ${anime.type === 'binge' ? `<span class="type-badge ${TYPE_CONFIG[anime.type].class}">${typeLabel}</span>` : ''}
                 </div>
                 <div class="card-meta">
@@ -227,7 +230,7 @@ function renderAnimeCard(anime) {
                 </div>
             </div>
             <div class="card-progress">
-                <span class="progress-text">${anime.currentEpisode}/${anime.totalEpisodes}</span>
+                <span class="progress-text">${anime.currentEpisode}/${anime.totalEpisodes || '?'}</span>
                 <div class="progress-bar">
                     <div class="progress-fill" style="width: ${progress}%;"></div>
                 </div>

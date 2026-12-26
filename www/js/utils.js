@@ -47,7 +47,7 @@ export function renderEditableStars(rating) {
 }
 
 /** 显示 Toast 提示消息 */
-export function showToast(msg, { duration = 2000, actionLabel = '', onAction } = {}) {
+export function showToast(msg, { duration = 2000, actionLabel = '', onAction, onDismiss } = {}) {
     const el = document.createElement('div');
     el.className = 'toast';
     el.textContent = msg;
@@ -59,6 +59,16 @@ export function showToast(msg, { duration = 2000, actionLabel = '', onAction } =
         button.textContent = actionLabel;
         button.addEventListener('click', () => { onAction(); el.remove(); });
         el.appendChild(button);
+    }
+    if (onDismiss) {
+        el.classList.add('toast-dismissible');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'toast-close';
+        close.textContent = '×';
+        close.setAttribute('aria-label','关闭删除提示');
+        close.addEventListener('click', () => { onDismiss(); el.remove(); });
+        el.appendChild(close);
     }
     document.body.appendChild(el);
     setTimeout(() => el.remove(), duration);

@@ -11,8 +11,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-const version = pkg.version;
-if (!/^\d+\.\d+\.\d+$/.test(version)) {
+const version = pkg.displayVersion || pkg.version;
+if (!/^\d+\.\d+(?:\.\d+|beta\d*)$/.test(version)) {
     throw new Error(`package.json version 非法：${version}（应形如 1.2.3）`);
 }
 

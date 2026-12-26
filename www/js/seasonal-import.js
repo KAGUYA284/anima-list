@@ -1,4 +1,5 @@
-import { yucSeasonStartDate } from './yuc.js';
+import { mainEpisodeCount } from './core.js';
+import { findMatch } from './identity.js';
 import { mergeLibraryMetadata } from './library-cache.js';
 import { getBangumiSubjectFetchedAt, getYucAnimeFetchedAt } from './api.js';
 
@@ -21,15 +22,10 @@ export function seasonalAnimeAssociation(record, subject, season) {
 export function findExistingSeasonalAnime(animeList, record, subject = null, season = '') {
     const bgmId = String(subject?.id || record?.bgmId || '');
     const yucKey = getSeasonalRecordKey(record, season);
-    const list = Array.isArray(animeList) ? animeList : [];
-    const linked = (bgmId && list.find(anime => String(anime.bgmId || '') === bgmId))
-        || (yucKey && list.find(anime => anime.yucKey === yucKey));
-    if (linked) return linked;
-    const titles = [
-        record?.titleJp, record?.titleCn, record?.title,
-        subject?.name, subject?.name_cn,
-    ].map(normalizeSeasonalTitle).filter(Boolean);
-    return list.find(anime => [anime.title, anime.titleJp].some(title => titles.includes(normalizeSeasonalTitle(title)))) || null;
+    return findMatch(animeList || [], {
+        ...record, bgmId, yucKey, airDate: subject?.date || record?.schedule?.airDate,
+        aliases: [subject?.name, subject?.name_cn, ...record?.aliases || []],
+    }) || null;
 }
 
 export function buildSeasonalAnime(record, subject, season) {
@@ -37,18 +33,18 @@ export function buildSeasonalAnime(record, subject, season) {
     const title = subject?.name_cn || subject?.name || record?.titleCn || record?.title || record?.titleJp || '';
     return {
         title,
-        totalEpisodes: Number(subject?.total_episodes) || 12,
+        totalEpisodes: mainEpisodeCount(subject),
         currentEpisode: 0,
         status: 'want',
         type: 'chasing',
-        airDate: subject?.date || schedule.airDate || yucSeasonStartDate(season),
+        airDate: subject?.date || schedule.airDate || '',
         updateWeekDay: schedule.updateWeekDay || '',
         updateTime: schedule.updateTime || '',
         updatePeriod: schedule.updatePeriod || '',
         bgmId: subject?.id ? String(subject.id) : '',
         ...seasonalAnimeAssociation(record, subject, season),
         metadata: mergeLibraryMetadata({}, {
-            subject,
+            subject, aliases: record?.aliases,
             yuc: record,
             bangumiUpdatedAt: getBangumiSubjectFetchedAt(subject?.id),
             yucUpdatedAt: getYucAnimeFetchedAt(record),

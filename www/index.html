@@ -6,6 +6,7 @@
     <title>Anima List</title>
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="stylesheet" href="css/styles.css">
+    <link rel="stylesheet" href="css/hub.css">
 </head>
 <body>
     <!-- 启动画面 -->
@@ -29,6 +30,14 @@
                     <span style="font-size:1.25rem;">📁</span>
                     <span>从文件导入</span>
                 </div>
+                <button class="import-choice" type="button" id="importBiliChoice">
+                    <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="#fb7299" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                        <path d="m6.5 2.5 3 3.6m8-3.6-3 3.6"/>
+                        <rect x="2" y="6.5" width="20" height="15" rx="4"/>
+                        <path d="M8 12v3.5m8-3.5v3.5"/>
+                    </svg>
+                    <span>从哔哩哔哩导入</span>
+                </button>
                 <div class="import-choice" id="importPasteChoice">
                     <span style="font-size:1.25rem;">📋</span>
                     <span>粘贴 JSON 导入</span>
@@ -66,10 +75,19 @@
         <div class="paste-modal-overlay" id="exportChoiceOverlay"></div>
         <div class="paste-modal">
             <div class="paste-modal-title">选择导出方式</div>
+            <div class="beta-row" id="readingOptions">
+                <label><input type="checkbox" name="reviews" checked> 观后感</label>
+                <label><input type="checkbox" name="episodes" checked> 集评</label>
+                <label><input type="checkbox" name="ratings" checked> 评分</label>
+                <label><input type="checkbox" name="dates" checked> 日期</label>
+            </div>
             <div class="import-choice" id="exportChoiceText">
                 <span style="font-size:1.25rem;">📋</span>
                 <span>复制纯文字</span>
             </div>
+            <button class="import-choice" id="exportMarkdown">导出 Markdown (.md)</button>
+            <p class="settings-hint">以下两种 JSON 方式保留完整记录，可重新导入。</p>
+            <button class="import-choice" id="copyJSON">复制 JSON</button>
             <div class="import-choice" id="exportChoiceFile">
                 <span style="font-size:1.25rem;">📁</span>
                 <span>导出为 JSON 文件</span>

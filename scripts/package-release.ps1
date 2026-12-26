@@ -2,11 +2,12 @@
 
 $workspace = [System.IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $package = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $workspace 'package.json') | ConvertFrom-Json
-$version = $package.version
+$version = if ($package.displayVersion) { $package.displayVersion } else { $package.version }
+$buildVersion = $package.version
 $releaseRoot = Join-Path $workspace '发布版本'
 $versionRoot = Join-Path $releaseRoot "v$version"
 $portableSource = Join-Path $workspace 'Anima List'
-$installerSource = Join-Path $workspace ".desktop-build\Anima-List-Setup-$version.exe"
+$installerSource = Join-Path $workspace ".desktop-build\Anima-List-Setup-$buildVersion.exe"
 $apkSource = Join-Path $workspace 'android\app\build\outputs\apk\release\app-release.apk'
 
 function Assert-WorkspacePath {

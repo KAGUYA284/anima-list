@@ -2,6 +2,8 @@
 // 事件处理 · 导入导出（数据 IO） - Anime Tracker
 // ============================================================
 
+import { openBiliImport } from './bilibili.js';
+import { readableExport } from '../archive.js';
 import { QUARTER_ORDER } from '../constants.js';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
@@ -10,7 +12,7 @@ import { createBackup, readBackup } from '../data.js';
 import { replaceAnimeList, state } from '../store.js';
 import { escHtml, showToast } from '../utils.js';
 import { buildFilteredData, buildGroups, mergeImport } from '../grouping.js';
-import { applyImportedEnrichment, enrichImportedAnimeList } from '../import-enrichment.js';
+import { prepareImport, skippedTitles } from './import-preview.js';
 
 /** 构建导出筛选弹窗内容 */
 export function buildExportFilter() {
@@ -41,9 +43,11 @@ export function buildExportFilter() {
     }
 }
 
-/** 导出为纯文字 — 在弹窗中展示 JSON */
-function doExportText(selected) {
-    const json = JSON.stringify(createBackup(selected), null, 2);
+function readingOptions() {
+    return Object.fromEntries([...document.querySelectorAll('#readingOptions input')].map(el => [el.name, el.checked]));
+}
+function doExportText(selected, backup = false) {
+    const json = backup ? JSON.stringify(createBackup(selected), null, 2) : readableExport(selected, readingOptions());
     const resultModal = document.getElementById('exportResultModal');
     const resultTextarea = document.getElementById('exportResultTextarea');
     if (resultModal && resultTextarea) {
@@ -53,17 +57,18 @@ function doExportText(selected) {
 }
 
 /** 导出为 JSON 文件 */
-async function doExportFile(selected) {
-    const json = JSON.stringify(createBackup(selected), null, 2);
-    const filename = 'anima-list-backup.json';
+export async function doExportFile(selected, markdown = false) {
+    const json = markdown ? readableExport(selected, {...readingOptions(),markdown}) : JSON.stringify(createBackup(selected), null, 2);
+    const filename = markdown ? 'anima-list.md' : 'anima-list-backup.json';
+    const mime = markdown ? 'text/markdown' : 'application/json';
 
     // 策略1: File System Access API (桌面浏览器)
     if (window.showSaveFilePicker) {
-        const blob = new Blob([json], { type: 'application/json' });
+        const blob = new Blob([json], { type: mime });
         try {
             const handle = await window.showSaveFilePicker({
                 suggestedName: filename,
-                types: [{ description: 'JSON', accept: { 'application/json': ['.json'] } }]
+                types: [{ description: markdown ? 'Markdown' : 'JSON', accept: { [mime]: [markdown ? '.md' : '.json'] } }]
             });
             const writable = await handle.createWritable();
             await writable.write(blob);
@@ -78,7 +83,7 @@ async function doExportFile(selected) {
     // 策略2: Capacitor Filesystem + Share (Android/iOS)
     if (Capacitor.isNativePlatform()) {
         try {
-            showToast('正在准备 JSON 文件...');
+            showToast('正在准备文件...');
             const result = await Filesystem.writeFile({
                 path: filename,
                 data: json,
@@ -88,7 +93,7 @@ async function doExportFile(selected) {
             });
             await Share.share({
                 title: 'Anima List 备份',
-                text: `${selected.length} 部番剧的 JSON 备份`,
+                text: `${selected.length} 部番剧的导出记录`,
                 url: result.uri,
                 dialogTitle: '导出追番数据',
             });
@@ -103,7 +108,7 @@ async function doExportFile(selected) {
 
     // 策略3: Blob 下载 (兜底)
     try {
-        const blob = new Blob([json], { type: 'application/json' });
+        const blob = new Blob([json], { type: mime });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -119,18 +124,7 @@ async function doExportFile(selected) {
     }
 }
 
-/** 执行导入合并（以番剧名称为合并键） */
-async function completeImportedMetadata(importedRecords) {
-    const enriched = await enrichImportedAnimeList(importedRecords);
-    const enrichedById = new Map(enriched.map(record => [record.id, record]));
-    const latest = state.animeList.map(record => {
-        const candidate = enrichedById.get(record.id);
-        return candidate ? applyImportedEnrichment(record, candidate) : record;
-    });
-    if (replaceAnimeList(latest)) showToast('导入番剧信息补全完成并已保存');
-}
-
-function doImportJson(imported) {
+async function doImportJson(imported) {
     let parsed;
     try {
         parsed = readBackup(imported);
@@ -138,18 +132,22 @@ function doImportJson(imported) {
         alert(error.message);
         return;
     }
-    const preview = mergeImport(state.animeList, parsed.records, 'keep-local');
+    const result = await prepareImport(parsed.records);
+    if (!result) return;
+    const records = result.matched;
+    const preview = mergeImport(state.animeList, records, 'keep-local');
     const overlay = document.createElement('div');
     overlay.className = 'data-dialog-overlay';
     overlay.innerHTML = `
         <section class="data-dialog" role="dialog" aria-modal="true" aria-labelledby="importModeTitle">
             <h2 id="importModeTitle">选择导入方式</h2>
-            <p>导入 ${parsed.records.length} 部，其中 ${preview.matchedCount} 条已存在，${preview.addedCount} 条为新增。${parsed.errors.length ? `忽略无效记录 ${parsed.errors.length} 条。` : ''}</p>
+            ${skippedTitles(result.skipped)}
+            <p>匹配成功 ${records.length} 部，其中 ${preview.matchedCount} 条已存在，${preview.addedCount} 条为新增。${parsed.errors.length ? `忽略无效记录 ${parsed.errors.length} 条。` : ''}</p>
             <label class="import-mode-option"><input type="radio" name="importMode" value="only-new"><span><strong>仅添加新番</strong><small>已有番剧完全保留，只添加不存在的番剧。</small></span></label>
             <label class="import-mode-option"><input type="radio" name="importMode" value="keep-local" checked><span><strong>保留本地</strong><small>保留本地进度、评分和感想，仅补充空缺资料并添加新番。</small></span></label>
             <label class="import-mode-option"><input type="radio" name="importMode" value="use-import"><span><strong>使用导入记录</strong><small>已有番剧的进度、评分和感想使用导入内容。</small></span></label>
             <p class="settings-hint">导入前自动保存一份备份，最近保留 3 份。</p>
-            <div class="data-dialog-preview">${parsed.records.slice(0, 8).map(record => `<span>${escHtml(record.title)} · ${record.currentEpisode}/${record.totalEpisodes} 集</span>`).join('')}${parsed.records.length > 8 ? `<span>另有 ${parsed.records.length - 8} 部</span>` : ''}</div>
+            <div class="data-dialog-preview">${records.slice(0, 8).map(record => `<span>${escHtml(record.title)} · ${record.currentEpisode}/${record.totalEpisodes || '?'} 集</span>`).join('')}${records.length > 8 ? `<span>另有 ${records.length - 8} 部</span>` : ''}</div>
             <div class="sync-actions"><button class="btn btn-secondary" data-import-cancel>取消</button><button class="btn btn-primary" data-import-apply>确认导入</button></div>
         </section>`;
     document.body.appendChild(overlay);
@@ -157,15 +155,11 @@ function doImportJson(imported) {
     overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
     overlay.querySelector('[data-import-apply]').addEventListener('click', () => {
         const mode = overlay.querySelector('input[name="importMode"]:checked')?.value || 'keep-local';
-        const { merged, appliedRecords } = mergeImport(state.animeList, parsed.records, mode);
+        const { merged, appliedRecords } = mergeImport(state.animeList, records, mode);
         if (!appliedRecords.length) { overlay.remove(); showToast('没有需要添加的番剧'); return; }
         if (!replaceAnimeList(merged, { backupReason: '导入 JSON 前' })) return;
         overlay.remove();
-        setTimeout(() => showToast('导入成功，正在补全缺失信息...'), 100);
-        completeImportedMetadata(appliedRecords).catch(error => {
-            console.error('[Import] 补全任务失败', error);
-            showToast('导入已保存，部分信息暂时无法补全');
-        });
+        showToast('已导入并保存 ' + appliedRecords.length + ' 部番剧');
     });
 }
 
@@ -249,6 +243,14 @@ export function attachIoModals() {
             pendingExportData = null;
             if (data) doExportText(data);
         });
+        document.getElementById('exportMarkdown').onclick = () => {
+            if (pendingExportData) doExportFile(pendingExportData, true);
+            closeExportChoice();
+        };
+        document.getElementById('copyJSON').onclick = () => {
+            if (pendingExportData) doExportText(pendingExportData, true);
+            closeExportChoice();
+        };
         exportChoiceFile?.addEventListener('click', () => {
             exportChoiceModal.style.display = 'none';
             const data = pendingExportData;
@@ -324,6 +326,10 @@ export function attachIoModals() {
             fileInput.click();
         });
 
+        document.getElementById('importBiliChoice').onclick = () => {
+            closePasteModal();
+            openBiliImport();
+        };
         importPasteChoice.addEventListener('click', showPasteView);
         pasteBackBtn.addEventListener('click', () => {
             importSelectView.style.display = 'block';

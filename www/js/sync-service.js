@@ -2,9 +2,11 @@ import { APP_VERSION, SCHEMA_VERSION, SYNC_API_URL } from './constants.js';
 import { readBackup } from './data.js';
 import { secureTokenStorage } from './secure-storage.js';
 import { replaceAnimeList, state } from './store.js';
-import { syncDataStorage } from './sync-storage.js';
+import { readValue, writeValue } from './vault.js';
+import { compareLibraries } from './sync-merge.js';
+import { bindOwner, syncDataStorage } from './sync-storage.js';
 import { decideSyncAction, hasSyncableAnimeList, hasSyncableSnapshot } from './sync-core.js';
-import { saveOperationBackup } from './backups.js';
+import { saveManualBackup, saveOperationBackup } from './backups.js';
 
 const AUTH_USER_KEY = 'ANIMA_AUTH_USER';
 let syncStatus = { phase: 'idle', message: '尚未同步', lastSyncedAt: 0, conflict: null, protection: null };
@@ -70,6 +72,10 @@ async function apiRequest(path, options = {}) {
         throw new Error('登录状态已失效，请重新登录');
     }
     if (!response.ok) {
+        if (path === '/api/sync/manual') {
+            if (response.status === 404) throw new Error('云端未启用手动存档，请更新 Worker 和 D1');
+            if (response.status === 409) throw new Error('其他设备已更新手动存档，请重新确认');
+        }
         if (response.status === 409 && payload?.error?.code === 'SYNC_CONFLICT') {
             throw new SyncConflictError(payload.remote, createLocalSnapshot());
         }
@@ -84,13 +90,20 @@ export async function register(email, password) {
 
 export async function login(email, password) {
     const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+    const owner = localStorage.getItem('anima-library-owner');
+    if (owner !== data.user.id && state.animeList.length && !globalThis.confirm('将本机 ' + state.animeList.length + ' 部番剧与 ' + data.user.email + ' 关联？如需保留独立书库，请取消并先导出本地记录。')) throw new Error('未关联本机书库');
+    if (pendingOperations.size) throw new Error('正在同步，请稍后再切换账号');
     if (!(await secureTokenStorage.setToken(data.accessToken))) throw new Error('当前设备安全凭据存储不可用');
+    bindOwner(data.user.id, state.animeList.length);
     localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
     setStatus({ phase: 'idle', message: '已登录，等待同步', conflict: null, protection: null });
     return data.user;
 }
 
 export async function logout() {
+    clearTimeout(autoSyncTimer);
+    const old = getStoredUser();
+    if (old && !localStorage.getItem('anima-library-owner')) localStorage.setItem('anima-library-owner',old.id);
     await secureTokenStorage.removeToken();
     localStorage.removeItem(AUTH_USER_KEY);
     setStatus({ phase: 'idle', message: '尚未登录', conflict: null, protection: null });
@@ -109,12 +122,14 @@ function captureLocal() {
 }
 
 function localChanged(captured) {
-    return captured.records !== state.animeList || captured.version !== localChangeVersion;
+    return captured.version !== localChangeVersion || (captured.records !== state.animeList
+        && JSON.stringify(captured.snapshot) !== JSON.stringify(createLocalSnapshot()));
 }
 
-function runOperation(key, operation) {
+function runOperation(key, operation, { manual = false } = {}) {
     if (pendingOperations.has(key)) return pendingOperations.get(key);
     const pending = operationTail.then(operation).catch(error => {
+        if (manual) throw error; // Manual saves never change the automatic conflict panel.
         if (error instanceof SyncConflictError) {
             setStatus({ phase: 'conflict', message: '检测到多设备修改冲突，请查看最新云端数据后选择', conflict: error, protection: null });
         } else if (error.protection) {
@@ -155,10 +170,28 @@ async function hashSnapshot(snapshot) {
     return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function upload(captured, baseRevision, previousRemote = null) {
+function baseKey() { return 'sync-base:' + getStoredUser()?.id; }
+function remember(revision, snapshot) {
+    writeValue(baseKey(), { revision, records:snapshot.records });
+    syncDataStorage.setRevision(revision);
+}
+function commonBase() {
+    const base = readValue(baseKey());
+    return base?.revision === syncDataStorage.getRevision() ? base.records : null;
+}
+export function conflictPreview(conflict, choices) {
+    return compareLibraries(commonBase(),conflict.localSnapshot.records,conflict.remote.snapshot.records,choices);
+}
+export function snapshotBytes(snapshot = createLocalSnapshot()) {
+    return new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
+}
+
+async function upload(captured, baseRevision, previousRemote = null, routine = false, merging = false) {
+    if (snapshotBytes(captured.snapshot) > 1048576) throw new Error('记录超出 1 MiB 云端上限，请先导出本地 JSON');
+    const owner = getStoredUser()?.id;
     if (hasSyncableSnapshot(previousRemote?.snapshot)) {
         const { records } = readBackup(previousRemote.snapshot);
-        if (!saveOperationBackup(records, '覆盖云端前')) throw new Error('操作前备份保存失败，已停止覆盖云端');
+        if (!saveOperationBackup(records, '覆盖云端前', routine)) throw new Error('操作前备份保存失败，已停止覆盖云端');
     }
     const data = await apiRequest('/api/sync', {
         method: 'PUT',
@@ -167,7 +200,9 @@ async function upload(captured, baseRevision, previousRemote = null) {
             clientUpdatedAt: syncDataStorage.getClientUpdatedAt() || Date.now(),
         }),
     });
-    syncDataStorage.setRevision(data.revision);
+    if (owner !== getStoredUser()?.id) throw new Error('账号已切换，请重新同步');
+    if (merging) return data;
+    remember(data.revision, captured.snapshot);
     const changedDuringUpload = localChanged(captured);
     syncDataStorage.setDirty(changedDuringUpload);
     syncDataStorage.setLastHash(data.dataHash);
@@ -175,8 +210,9 @@ async function upload(captured, baseRevision, previousRemote = null) {
     return data;
 }
 
-function applyRemote(remote) {
-    const { records } = readBackup(remote.snapshot);
+function recordsWithLocalMetadata(remote) {
+    const { records, errors } = readBackup(remote.snapshot);
+    if (errors.length || !records.length) throw new Error('云端记录不完整，已暂停覆盖');
     const byBangumiId = new Map(state.animeList.filter(record => record.bgmId).map(record => [record.bgmId, record]));
     const byId = new Map(state.animeList.map(record => [record.id, record]));
     for (const record of records) {
@@ -186,11 +222,77 @@ function applyRemote(remote) {
             record.metadata = local.metadata;
         }
     }
-    if (!replaceAnimeList(records, { markDirty: false, backupReason: '云端覆盖前' })) throw new Error('云端数据无法写入本地，请检查自动备份和存储空间');
-    syncDataStorage.setRevision(remote.revision);
+    return records;
+}
+
+function applyRemote(remote, routine = false, skipBackup = false) {
+    const records = recordsWithLocalMetadata(remote);
+    if (!replaceAnimeList(records, { markDirty: false, backupReason: skipBackup ? '' : '云端覆盖前', routine })) throw new Error('云端数据无法写入本地，请检查自动备份和存储空间');
+    remember(remote.revision, remote.snapshot);
     syncDataStorage.setDirty(false);
     syncDataStorage.setDataVersion(remote.dataVersion || SCHEMA_VERSION);
     syncDataStorage.setLastHash(remote.dataHash || '');
+}
+
+const manualPath = '/api/sync/manual';
+export function manualBusy() {
+    return pendingOperations.has('manual-save') || pendingOperations.has('manual-restore');
+}
+
+function checkManualOwner(owner) {
+    if (!owner || owner !== getStoredUser()?.id) throw new Error('账号已切换，已停止手动存档操作');
+}
+
+export function saveManualArchive(confirmOverwrite) {
+    const owner = getStoredUser()?.id;
+    const records = state.animeList;
+    const snapshot = createLocalSnapshot();
+    return runOperation('manual-save', async () => {
+        checkManualOwner(owner);
+        if (!hasSyncableSnapshot(snapshot)) throw new Error('本地番剧列表为空，不可手动存档');
+        const saved = saveManualBackup(owner, records);
+        try {
+            if (!navigator.onLine) throw new Error('当前离线');
+            if (snapshotBytes(snapshot) > 1048576) throw new Error('记录超出云端 1 MiB 限制');
+            await requireLogin();
+            const previous = await apiRequest(manualPath);
+            checkManualOwner(owner);
+            if (!Number.isSafeInteger(previous?.revision)) throw new Error('无法读取手动存档版本');
+            if (previous.revision && !confirmOverwrite?.(previous)) {
+                return {cloud:false, message:'已保存本机手动存档，云端存档未替换'};
+            }
+            const result = await apiRequest(manualPath, {
+                method:'PUT', body:JSON.stringify({
+                    snapshot, dataVersion:SCHEMA_VERSION, appVersion:APP_VERSION, baseRevision:previous.revision,
+                    clientUpdatedAt:Date.parse(saved.createdAt),
+                }),
+            });
+            checkManualOwner(owner);
+            if (result?.revision !== previous.revision + 1) throw new Error('未收到云端确认');
+            return {cloud:true, message:'本机和云端手动存档已保存'};
+        } catch (error) {
+            return {cloud:false, message:'仅保存了本机手动存档：' + error.message};
+        }
+    }, {manual:true});
+}
+
+export function restoreManualArchive(confirmRestore) {
+    const owner = getStoredUser()?.id;
+    return runOperation('manual-restore', async () => {
+        checkManualOwner(owner);
+        await requireLogin();
+        if (!navigator.onLine) throw new Error('当前离线，可使用本机手动存档');
+        const before = captureLocal();
+        const remote = await apiRequest(manualPath);
+        checkManualOwner(owner);
+        if (!hasSyncableSnapshot(remote?.snapshot)) throw new Error('当前账号暂无云端手动存档');
+        if (localChanged(before)) throw new Error('读取期间本机记录有变化，请重新确认恢复');
+        const records = recordsWithLocalMetadata(remote);
+        if (!confirmRestore?.(remote)) return false;
+        // Treat an explicit restore as a local edit, not as an automatic cloud revision.
+        if (!replaceAnimeList(records, {backupReason:'恢复云端手动存档前'})) throw new Error('备份或恢复失败，请检查本机存储空间');
+        return true;
+    }, {manual:true});
 }
 
 export function syncNow() {
@@ -220,6 +322,7 @@ async function performSync() {
         setStatus({ phase: 'protected', message: '本地番剧列表为空，不可同步', conflict: null, protection: 'local' });
         return { action: 'blocked-empty' };
     }
+    if (!getStoredUser()) throw new Error('已退出登录');
     const action = decideSyncAction({
         remoteRevision: Number(remote.revision) || 0,
         localRevision: syncDataStorage.getRevision(),
@@ -227,13 +330,21 @@ async function performSync() {
         localCount: state.animeList.length,
         remoteHash: remote.dataHash || '', localHash,
     });
-    if (action === 'upload') await upload(captured, Number(remote.revision) || 0, remote);
-    else if (action === 'download') applyRemote(remote);
+    if (action === 'upload') await upload(captured, Number(remote.revision) || 0, remote, true);
+    else if (action === 'download') applyRemote(remote, true);
     else if (action === 'accept-equal') {
-        syncDataStorage.setRevision(remote.revision);
+        remember(remote.revision, remote.snapshot);
         syncDataStorage.setDirty(false);
         syncDataStorage.setLastHash(remote.dataHash || localHash);
-    } else if (action === 'conflict') throw new SyncConflictError(remote, captured.snapshot);
+    } else if (action === 'conflict') {
+        const conflict = new SyncConflictError(remote, captured.snapshot);
+        const base = commonBase();
+        if (!base || Number(remote.revision) <= syncDataStorage.getRevision()) throw conflict;
+        const plan = conflictPreview(conflict);
+        if (plan.unresolved || !plan.records.length) throw conflict;
+        await commitMerge(conflict,plan.records);
+        return { action:'merged' };
+    }
     finishSync(action === 'none' ? '本地与云端已一致' : (syncDataStorage.isDirty() ? '本次同步完成，新修改将继续同步' : '同步完成'));
     return { action, remote };
 }
@@ -269,6 +380,35 @@ export function restoreFromCloud() {
     });
 }
 
+async function commitMerge(conflict, records) {
+    if (!records.length || !state.animeList.length) throw new Error('不能合并为空列表');
+    if (new Set(records.map(r=>r.id)).size !== records.length) throw new Error('作品关联存在冲突，请先核对条目');
+    if (JSON.stringify(createLocalSnapshot()) !== JSON.stringify(conflict.localSnapshot)) throw new SyncConflictError(conflict.remote, createLocalSnapshot());
+    if (!saveOperationBackup(state.animeList, '合并本地前')) throw new Error('无法保存合并前备份');
+    const captured = captureLocal();
+    const snapshot = {schemaVersion:SCHEMA_VERSION,records:records.map(({metadata,...r})=>r)};
+    const result = await upload({...captured,snapshot},conflict.remote.revision,conflict.remote,false,true);
+    if (localChanged(captured)) {
+        // Do not let a subsequent automatic upload undo a remote edit.
+        writeValue(baseKey(), null);
+        syncDataStorage.setRevision(0);
+        syncDataStorage.setDirty(true);
+        throw new SyncConflictError({...result,snapshot},createLocalSnapshot());
+    }
+    applyRemote({...result,snapshot},false,true);
+    finishSync('已合并两端修改');
+}
+export function resolveMerge(choices) {
+    const conflict = syncStatus.conflict;
+    return runOperation('merge',async () => {
+        await requireLogin();
+        if (!conflict || conflict !== syncStatus.conflict) throw new Error('请重新预览');
+        const plan = conflictPreview(conflict,choices);
+        if (plan.unresolved) throw conflict;
+        await commitMerge(conflict,plan.records);
+    });
+}
+
 export function resolveConflict(choice, conflict = syncStatus.conflict) {
     return runOperation(`resolve-${choice}`, () => performResolveConflict(choice, conflict));
 }
@@ -301,8 +441,10 @@ async function performResolveConflict(choice, conflict) {
 
 export function scheduleAutoSync() {
     clearTimeout(autoSyncTimer);
-    if (!getStoredUser()) return;
-    autoSyncTimer = setTimeout(() => syncNow().catch(() => {}), 1500);
+    if (!getStoredUser() || syncStatus.phase === 'conflict') return;
+    autoSyncTimer = setTimeout(() => {
+        if (syncStatus.phase !== 'conflict' && !['edit','add'].includes(state.currentPage)) syncNow().catch(() => {});
+    }, 1500);
 }
 
 window.addEventListener('anime-data-dirty', () => { localChangeVersion += 1; scheduleAutoSync(); });

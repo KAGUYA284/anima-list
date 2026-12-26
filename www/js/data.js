@@ -28,6 +28,13 @@ function cleanTimestamp(value) {
     return Number.isNaN(date.getTime()) ? '' : date.toISOString();
 }
 
+export function labels(value) {
+    const items = Array.isArray(value) ? value : String(value || '').split(/[,，、;；\n]/);
+    return [...new Set(items.map(s => cleanString(s, 120).trim()).filter(Boolean))].slice(0, 100);
+}
+
+export const LOCK_FIELDS = ['title', 'totalEpisodes', 'airDate', 'updateWeekDay', 'updateTime'];
+
 export function normalizeAnimeMetadata(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     const staff = {};
@@ -40,6 +47,11 @@ export function normalizeAnimeMetadata(value) {
         coverUrl: safeImageUrl(value.coverUrl),
         thumbnailUrl: safeImageUrl(value.thumbnailUrl),
         staff,
+        aliases: labels(value.aliases),
+        actors: labels(value.actors),
+        related: Array.isArray(value.related) ? value.related.slice(0, 100)
+            .filter(x => x && /^\d+$/.test(x.id) && typeof x.title === 'string')
+            .map(x => ({ id: String(x.id), title: cleanString(x.title, 300), relation: cleanString(x.relation, 30) })) : [],
         updatedAt: cleanTimestamp(value.updatedAt),
         bangumiUpdatedAt: cleanTimestamp(value.bangumiUpdatedAt),
         yucUpdatedAt: cleanTimestamp(value.yucUpdatedAt),
@@ -56,9 +68,23 @@ function cleanEpisodeNotes(value, totalEpisodes) {
         const note = cleanString(noteValue.note, 10000).trim();
         const rating = Math.min(5, Math.max(0, Number(noteValue.rating) || 0));
         const watchedAt = cleanTimestamp(noteValue.watchedAt);
-        if (note || rating || watchedAt) result[number] = { note, rating, ...(watchedAt ? { watchedAt } : {}) };
+        const tags = labels(noteValue.tags);
+        if (note || rating || watchedAt || tags.length) result[number] = { note, rating, ...(tags.length ? { tags } : {}), ...(watchedAt ? { watchedAt } : {}) };
     }
     return result;
+}
+
+export function watchRound(value) {
+    const totalEpisodes = Math.min(10000, Math.max(0, Math.trunc(Number(value.totalEpisodes) || 0)));
+    return {
+        currentEpisode: Math.min(totalEpisodes || 10000, Math.max(0, Math.trunc(Number(value.currentEpisode) || 0))),
+        totalEpisodes,
+        startDate: cleanDate(value.startDate),
+        completedDate: cleanDate(value.completedDate),
+        rating: Math.min(5, Math.max(0, Number(value.rating) || 0)),
+        review: cleanString(value.review),
+        episodeNotes: cleanEpisodeNotes(value.episodeNotes, totalEpisodes || 10000),
+    };
 }
 
 export function normalizeAnimeRecord(value, { requireTitle = true } = {}) {
@@ -68,8 +94,8 @@ export function normalizeAnimeRecord(value, { requireTitle = true } = {}) {
     const title = cleanString(value.title, 300).trim();
     if (requireTitle && !title) throw new Error('缺少番剧名称');
 
-    const totalEpisodes = Math.min(10000, Math.max(1, Math.trunc(Number(value.totalEpisodes) || 1)));
-    const currentEpisode = Math.min(totalEpisodes, Math.max(0, Math.trunc(Number(value.currentEpisode) || 0)));
+    const round = watchRound(value);
+    const { currentEpisode } = round;
     const type = Object.hasOwn(TYPE_CONFIG, value.type) ? value.type : 'chasing';
     const status = Object.hasOwn(STATUS_CONFIG, value.status) ? value.status : (currentEpisode ? 'watching' : 'want');
     const bgmId = /^\d+$/.test(String(value.bgmId || '')) ? String(value.bgmId) : '';
@@ -78,11 +104,17 @@ export function normalizeAnimeRecord(value, { requireTitle = true } = {}) {
     return {
         id: cleanString(value.id, 100).trim() || generateId(),
         title,
-        totalEpisodes,
-        currentEpisode,
+        ...round,
         status,
-        rating: Math.min(5, Math.max(0, Number(value.rating) || 0)),
-        review: cleanString(value.review),
+        history: Array.isArray(value.history) ? value.history.filter(r => r && typeof r === 'object').map(watchRound) : [],
+        tags: labels(value.tags),
+        folders: labels(value.folders),
+        aliases: labels(value.aliases),
+        series: cleanString(value.series, 200).trim(),
+        tagColor: /^#[a-f0-9]{6}$/i.test(value.tagColor) ? value.tagColor : '',
+        planDate: cleanDate(value.planDate),
+        skipDates: labels(value.skipDates).map(cleanDate).filter(Boolean).sort(),
+        locks: labels(value.locks).filter(field => LOCK_FIELDS.includes(field)),
         airDate: cleanDate(value.airDate),
         type,
         updateWeekDay: type === 'chasing' ? Math.min(7, Math.max(0, Number(value.updateWeekDay) || 0)) : '',
@@ -92,13 +124,11 @@ export function normalizeAnimeRecord(value, { requireTitle = true } = {}) {
         updatePeriod: type === 'chasing' && UPDATE_PERIODS.has(cleanString(value.updatePeriod, 2))
             ? cleanString(value.updatePeriod, 2)
             : '',
-        completedDate: cleanDate(value.completedDate),
-        startDate: cleanDate(value.startDate),
         bgmId,
+        biliSeasonId: /^[1-9]\d{0,19}$/.test(String(value.biliSeasonId || '')) ? String(value.biliSeasonId) : '',
         titleJp: cleanString(value.titleJp, 300).trim(),
         yucKey: cleanString(value.yucKey, 700).trim(),
         metadata: normalizeAnimeMetadata(value.metadata),
-        episodeNotes: cleanEpisodeNotes(value.episodeNotes, totalEpisodes),
         createdAt: cleanString(value.createdAt, 40) || now,
         updatedAt: cleanString(value.updatedAt, 40) || now,
     };

@@ -8,6 +8,17 @@ function nonNegativeInteger(key, fallback = 0) {
     return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 }
 
+// Only the owner of this local library can reuse its revision.
+export function bindOwner(id, count) {
+    const previous = localStorage.getItem('anima-library-owner');
+    if (previous !== id) {
+        syncDataStorage.setRevision(0);
+        syncDataStorage.setDirty(count > 0);
+        syncDataStorage.setLastHash('');
+    }
+    localStorage.setItem('anima-library-owner',id);
+}
+
 export const syncDataStorage = {
     getRevision: () => nonNegativeInteger(LAST_REVISION_KEY),
     setRevision: value => localStorage.setItem(LAST_REVISION_KEY, String(Math.max(0, Math.trunc(Number(value) || 0)))),

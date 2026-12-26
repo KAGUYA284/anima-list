@@ -1,3 +1,4 @@
+import { labels } from './data.js';
 import { getAnimeById, updateAnime } from './store.js';
 
 /** 将保存的 UTC 时间转为 datetime-local 使用的本地时间。 */
@@ -52,7 +53,7 @@ export function attachEpisodeNotes(container, animeId, { jumpButton } = {}) {
             const episodeNotes = { ...current.episodeNotes };
             const previous = episodeNotes[episode] || {};
             const record = { ...previous, note: input.value.trim(), rating: previous.rating || 0, ...changes };
-            if (record.note || record.rating || record.watchedAt) episodeNotes[episode] = record;
+            if (record.note || record.rating || record.watchedAt || record.tags?.length) episodeNotes[episode] = record;
             else delete episodeNotes[episode];
             if (!updateAnime(animeId, { episodeNotes }, { render: false })) return false;
             item.classList.toggle('episode-done', Boolean(record.note || record.rating || record.watchedAt));
@@ -62,6 +63,7 @@ export function attachEpisodeNotes(container, animeId, { jumpButton } = {}) {
             resizeNote(input);
             save();
         });
+        item.querySelector('[data-ep-tags]')?.addEventListener('input', event => save({tags:labels(event.target.value)}));
         timeInput?.addEventListener('change', () => {
             const watchedAt = localInputToWatchedAt(timeInput.value);
             if (timeInput.value && !watchedAt) {
