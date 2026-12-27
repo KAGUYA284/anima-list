@@ -1,5 +1,4 @@
 import { titleKey } from './identity.js';
-import { state } from './store.js';
 import { safeImageUrl } from './utils.js';
 import {
     getYucAnimeDirect,
@@ -60,11 +59,10 @@ function getCacheEntry(key) {
 }
 
 export function getApiBaseUrl() {
-    return API_PROXIES[state.settings.apiEndpoint] || API_PROXIES.direct;
+    return API_PROXIES.direct;
 }
 
-/** 代理模式下让 Bangumi 图片也经过同一代理，避免移动网络只能访问 API 文本而无法访问图片 CDN。 */
-export function getBangumiImageUrl(value, endpoint = state.settings.apiEndpoint) {
+export function getBangumiImageUrl(value, endpoint = 'direct') {
     const directUrl = safeImageUrl(value);
     if (!directUrl || endpoint !== 'proxy1') return directUrl;
 
@@ -98,33 +96,29 @@ async function imageResponseBlob(response) {
 }
 
 /** Fetch image bytes for the local thumbnail store, with the same direct/proxy preference as the API. */
-export async function fetchBangumiImageBlob(value, endpoint = state.settings.apiEndpoint) {
-    const directUrl = safeImageUrl(value);
-    if (!directUrl) throw new Error('封面地址无效');
-    const proxyUrl = getBangumiImageUrl(directUrl, 'proxy1');
-    const urls = [...new Set(endpoint === 'proxy1' ? [proxyUrl, directUrl] : [directUrl, proxyUrl])];
-    let lastError;
-    for (const url of urls) {
-        try {
-            const response = await fetchWithTimeout(url, { cache: 'force-cache', credentials: 'omit' });
-            return await imageResponseBlob(response);
-        } catch (error) {
-            lastError = error;
-        }
+export async function fetchBangumiImageBlob(value) {
+    const direct = safeImageUrl(value);
+    if (!direct) throw new Error('封面地址无效');
+    const load = url => fetchWithTimeout(url, {cache:'force-cache', credentials:'omit'}, DEFAULT_TIMEOUT_MS, imageResponseBlob);
+    try {
+        return await load(direct);
+    } catch (error) {
+        const proxy = getBangumiImageUrl(direct,'proxy1');
+        if (error.name !== 'TimeoutError' || proxy === direct) throw error;
+        return load(proxy);
     }
-    throw lastError || new Error('封面下载失败');
 }
 
 /** Convert both native binary and SCF gateway Base64 responses into a browser image URL. */
-export async function resolveBangumiImageUrl(value, endpoint = state.settings.apiEndpoint) {
+async function proxyImageAfterTimeout(value) {
     const directUrl = safeImageUrl(value);
-    const proxyUrl = getBangumiImageUrl(directUrl, endpoint);
+    const proxyUrl = getBangumiImageUrl(directUrl, 'proxy1');
     if (!directUrl || proxyUrl === directUrl) return directUrl;
     if (proxyImageCache.has(proxyUrl)) return proxyImageCache.get(proxyUrl);
 
     const pending = (async () => {
-        const response = await fetchWithTimeout(proxyUrl, { cache: 'force-cache' });
-        return URL.createObjectURL(await imageResponseBlob(response));
+        const blob = await fetchWithTimeout(proxyUrl, {cache:'force-cache',credentials:'omit'},DEFAULT_TIMEOUT_MS,imageResponseBlob);
+        return URL.createObjectURL(blob);
     })().catch(error => {
         proxyImageCache.delete(proxyUrl);
         throw error;
@@ -133,21 +127,38 @@ export async function resolveBangumiImageUrl(value, endpoint = state.settings.ap
     return pending;
 }
 
-/** Resolve proxy-backed images below a freshly rendered element. */
+// Native <img> loads start directly. Only time out visible, still-pending images.
+const pendingImages = new WeakSet();
+function watchImage(image) {
+    if (image.complete || !image.isConnected) return;
+    const src = image.src;
+    const timer = setTimeout(async () => {
+        const waiting = () => image.isConnected && image.src === src && !image.complete;
+        if (!waiting()) return;
+        try {
+            const url = await proxyImageAfterTimeout(src);
+            if (waiting()) image.src = url;
+        } catch { /* Keep the original image request alive. */ }
+    },DEFAULT_TIMEOUT_MS);
+    const stop = () => clearTimeout(timer);
+    image.addEventListener('load',stop,{once:true});
+    image.addEventListener('error',stop,{once:true});
+}
+
+let visibleImages;
 export function hydrateBangumiImages(root = document) {
-    if (state.settings.apiEndpoint !== 'proxy1') return;
     root.querySelectorAll('img[data-direct-src]').forEach(image => {
-        if (image.dataset.proxyLoading === 'true' || image.dataset.localThumbnail === 'true'
-            || image.dataset.libraryPending === 'true') return;
-        const directUrl = safeImageUrl(image.dataset.directSrc);
-        if (!directUrl || getBangumiImageUrl(directUrl) === directUrl) return;
-        image.dataset.proxyLoading = 'true';
-        resolveBangumiImageUrl(directUrl)
-            .then(url => {
-                if (image.isConnected && image.dataset.localThumbnail !== 'true') image.src = url;
-            })
-            .catch(error => console.warn('[Image proxy] Unable to decode image', error))
-            .finally(() => { delete image.dataset.proxyLoading; });
+        if (image.complete || pendingImages.has(image) || image.dataset.libraryPending === 'true'
+            || image.src !== image.dataset.directSrc || getBangumiImageUrl(image.src,'proxy1') === image.src) return;
+        pendingImages.add(image);
+        if (image.loading !== 'lazy' || !globalThis.IntersectionObserver) return watchImage(image);
+        visibleImages ||= new IntersectionObserver(entries => {
+            for (const entry of entries) if (entry.isIntersecting) {
+                visibleImages.unobserve(entry.target);
+                watchImage(entry.target);
+            }
+        });
+        visibleImages.observe(image);
     });
 }
 
@@ -164,11 +175,16 @@ function combineSignals(signals) {
     return controller.signal;
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
+async function fetchWithTimeout(url, options, timeoutMs, read) {
     const timeoutController = new AbortController();
     const timer = setTimeout(() => timeoutController.abort(new DOMException('请求超时', 'TimeoutError')), timeoutMs);
     try {
-        return await fetch(url, { ...options, signal: combineSignals([options.signal, timeoutController.signal]) });
+        const signal = combineSignals([options.signal, timeoutController.signal]);
+        const response = await fetch(url, { ...options, signal });
+        return await read(response);
+    } catch (error) {
+        if (timeoutController.signal.aborted && !options.signal?.aborted) throw timeoutController.signal.reason;
+        throw error;
     } finally {
         clearTimeout(timer);
     }
@@ -185,20 +201,13 @@ function unwrapProxyResponse(data) {
     return data;
 }
 
-function hasBrokenEncoding(value) {
-    try {
-        return JSON.stringify(value).includes('\uFFFD');
-    } catch {
-        return false;
-    }
-}
-
 export async function apiFetch(url, options = {}, { retries = 2, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
     let lastError;
     for (let attempt = 0; attempt <= retries; attempt += 1) {
         try {
-            const response = await fetchWithTimeout(url, options, timeoutMs);
-            const text = new TextDecoder('utf-8').decode(await response.arrayBuffer());
+            const {response,text} = await fetchWithTimeout(url, options, timeoutMs, async response => ({
+                response, text:new TextDecoder('utf-8').decode(await response.arrayBuffer()),
+            }));
             if (!response.ok) {
                 const retryable = [429, 502, 503, 504].includes(response.status);
                 if (retryable && attempt < retries) {
@@ -221,31 +230,14 @@ export async function apiFetch(url, options = {}, { retries = 2, timeoutMs = DEF
     throw lastError || new Error('Bangumi API 请求失败');
 }
 
-export function getBangumiEndpointOrder(endpoint = state.settings.apiEndpoint) {
-    return endpoint === 'proxy1'
-        ? [API_PROXIES.proxy1, API_PROXIES.direct]
-        : [API_PROXIES.direct, API_PROXIES.proxy1];
-}
-
-async function apiFetchWithEndpointFallback(path, options = {}, { endpoint } = {}) {
-    const bases = getBangumiEndpointOrder(endpoint);
-    let lastError;
-    for (const [index, base] of bases.entries()) {
-        try {
-            // 两个独立入口本身就是冗余：单个入口失败后立即切换，避免每个入口
-            // 各自重试并等待多轮超时，造成搜索界面长时间无响应。
-            const data = await apiFetch(`${base}${path}`, options, { retries: 0 });
-            if (base !== API_PROXIES.direct && hasBrokenEncoding(data) && index + 1 < bases.length) {
-                lastError = new Error('代理返回了损坏的 UTF-8 文本');
-                continue;
-            }
-            return data;
-        } catch (error) {
-            if (error.name === 'AbortError') throw error;
-            lastError = error;
-        }
+async function apiFetchWithEndpointFallback(path, options = {}) {
+    const load = base => apiFetch(base + path, options, {retries:0});
+    try {
+        return await load(API_PROXIES.direct);
+    } catch (error) {
+        if (error.name !== 'TimeoutError' || options.signal?.aborted) throw error;
+        return load(API_PROXIES.proxy1);
     }
-    throw lastError || new Error('Bangumi 直连与代理均不可用');
 }
 
 async function cachedRequest(key, loader, ttlMs, { forceRefresh = false, persist = true } = {}) {
@@ -277,10 +269,6 @@ async function cachedRequest(key, loader, ttlMs, { forceRefresh = false, persist
 }
 
 export async function searchBangumi(keyword, { signal } = {}) {
-    return searchBangumiAt(keyword, { signal });
-}
-
-async function searchBangumiAt(keyword, { signal, endpoint } = {}) {
     const normalized = String(keyword || '').trim();
     if (!normalized) return [];
     const requestOptions = {
@@ -289,7 +277,7 @@ async function searchBangumiAt(keyword, { signal, endpoint } = {}) {
         body: JSON.stringify({ keyword: normalized, filter: { type: [2] }, limit: 8 }),
         signal,
     };
-    const data = await apiFetchWithEndpointFallback('/v0/search/subjects', requestOptions, { endpoint });
+    const data = await apiFetchWithEndpointFallback('/v0/search/subjects', requestOptions);
     return (Array.isArray(data?.data) ? data.data : [])
         .filter(item => item && typeof item === 'object' && item.type === 2);
 }
@@ -325,7 +313,7 @@ export async function searchBangumiForYuc(record, { signal } = {}) {
         .map(value => String(value || '').trim())
         .filter((value, index, values) => value && values.indexOf(value) === index);
     for (const keyword of keywords) {
-        const subjects = await searchBangumiAt(keyword, { signal, endpoint: 'proxy1' });
+        const subjects = await searchBangumi(keyword, { signal });
         const matched = selectBangumiMatch(subjects, {
             title,
             titleCn: record?.titleCn,

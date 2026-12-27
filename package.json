@@ -26,6 +26,7 @@
     ],
     "npmRebuild": false,
     "win": {
+      "icon": "www/favicon.png",
       "target": ["dir"]
     },
     "nsis": {
@@ -39,6 +40,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "icons": "node scripts/build-icons.mjs",
     "sync:version": "node scripts/sync-version.mjs",
     "prebuild": "node scripts/sync-version.mjs",
     "build": "vite build",
@@ -73,6 +75,7 @@
     "pinyin-pro": "^3.27.0"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "electron": "^37.2.0",
     "electron-builder": "^26.0.12",
     "fake-indexeddb": "^6.2.0",

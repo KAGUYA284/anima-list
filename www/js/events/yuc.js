@@ -103,7 +103,7 @@ export function attachYucEvents() {
                         bangumi = await getBangumiSubject(bangumi.id) || bangumi;
                     }
                 } catch (error) {
-                    console.warn('[Yuc] Bangumi 代理匹配失败', error);
+                    console.warn('[Yuc] Bangumi 匹配失败', error);
                 }
                 if (!bangumi?.id) {
                     button.disabled = false;

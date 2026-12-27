@@ -97,7 +97,7 @@ function openImageDatabase() {
     return databasePromise;
 }
 
-async function imageStoreRequest(mode, callback) {
+export async function imageStoreRequest(mode, callback) {
     const database = await openImageDatabase();
     if (!database) return null;
     return new Promise((resolve, reject) => {

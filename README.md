@@ -1,12 +1,14 @@
+<img src="www/logo.svg" width="88" alt="Anima List 标志" align="right">
+
 # Anima List
 
 一个给动漫爱好者自用的追番与补番记录工具。把想看的作品、观看进度、单集感想和评分放在一起，在电脑和手机之间延续自己的观看记录。
 
 无需登录即可在本机使用；需要跨端同步时，再注册云同步账号。
 
-当前本地版本 **v1.4.0**：支持导入前匹配 Bangumi、独立手动存档、资料后台获取与更新、按范围随机抽番，支持哔哩哔哩追番导入、声优和制作公司跳转、详情模块排序，以及今日与七日计划、重看、观看档案和热力图、系列与收藏、拼音检索、Markdown 导出和逐项合并。升级前请导出 JSON；使用多端同步时请将设备一起升级，旧版无法保留新增字段。
+**v1.4.0** 新增 B 站追番导入、今日计划、观看热力图和独立手动存档。还可以把喜欢的番剧封面设为开屏，离线打开也能看到。
 
-[下载已发布的 v1.3.1](https://github.com/KAGUYA284/anima-list/releases/tag/v1.3.1) · [完整使用说明](docs/软件使用说明.md) · [项目结构](#项目结构) · [更新记录](docs/工作内容说明.md)
+[下载已发布的 v1.4.0](https://github.com/KAGUYA284/anima-list/releases/tag/v1.4.0) · [完整使用说明](docs/软件使用说明.md) · [项目结构](#项目结构) · [更新记录](docs/工作内容说明.md)
 
 ## 可以做什么
 
@@ -21,20 +23,30 @@
 
 ## 下载与启动
 
-在 [Releases](https://github.com/KAGUYA284/anima-list/releases) 中选择适合自己的版本：
+从 [v1.4.0 Release](https://github.com/KAGUYA284/anima-list/releases/tag/v1.4.0) 下载。升级前请导出 JSON 备份，多端同步用户请一并升级各设备。
 
 | 版本 | 使用方法 |
 | --- | --- |
-| Windows 安装版 | 下载 `Anima-List-Setup-1.3.1.exe`，安装后从桌面或开始菜单打开 |
+| Windows 安装版 | 下载 `Anima-List-Setup-1.4.0.exe`，安装后从桌面或开始菜单打开 |
 | Windows 免安装版 | 下载名称带 `Windows-Portable` 的 ZIP，完整解压后运行 `Anima List.exe` |
-| Android | 下载并安装 `Anima-List-v1.3.1-signed.apk` |
+| Android | 下载并安装 `Anima-List-v1.4.0-signed.apk` |
 | 网页版 | 下载名称带 `Web` 的 ZIP，完整解压后双击“启动网页版.cmd”，使用期间保留服务窗口；不需要安装 Node.js |
 
 Windows 免安装版日常重启会保留记录，数据目录是程序旁的 `portable-user-data`。项目发布脚本重新部署该目录时会清空这些数据；更新前请导出 JSON，并将下载包解压到新文件夹。下载包不携带个人记录、登录状态或运行缓存；缓存测试版仅用于本地开发，不上传到 Release。
 
+## 自定义开屏
+
+在 **设置 → 外观 → 自定义开屏** 中，点“选择番剧”搜索番剧库，或点“上传图片”选择本地 JPG、PNG、WebP（最大 15 MB）。预览后点击“保存开屏”，下次启动生效。自定义图片只保存在本机。想换回下图时，点“恢复默认”再保存。
+
+<p align="center">
+  <img src="www/start-pc.jpeg" alt="Windows 默认横版开屏" width="72%">
+  <img src="www/start-android.jpeg" alt="Android 默认竖版开屏" width="22%">
+</p>
+
 ## 快速上手
 
 - **迁移 B 站追番**：设置 → 数据管理 → 选择导入 → 从哔哩哔哩导入，输入数字、`UID：数字` 或空间链接。勾选作品后优先按媒体编号匹配，再用日文原名、中文名和别名搜索。未命中时可以修改关键词，按首播日和集数核对后手动选择或跳过。已有记录自动跳过。
+- **需要帮助或找回记录**：设置中的 ⓘ 可展开对应说明。在“数据管理”展开“自动备份”即可选择备份恢复。
 - **随机选番**：在“今日”点击“随机抽一部”，默认从已播待看中抽选，也能切换二刷、补番、追番和想看；点结果看详情，点“换一部”重抽。
 - **浏览和整理详情**：点声优或动画制作公司查看参与作品与 Bangumi 资料。在设置 → 番剧信息 → 详情页展示顺序，用上下箭头调整模块。
 
@@ -96,9 +108,11 @@ Windows 免安装版日常重启会保留记录，数据目录是程序旁的 `p
 anima-list/
 ├─ www/                         共享前端源码
 │  ├─ index.html                页面入口和启动兜底
+│  ├─ logo.svg / start-*.jpeg   矢量图标源和两种默认开屏
 │  ├─ css/styles.css            浅色/深色、响应式布局与组件样式
 │  └─ js/
 │     ├─ app.js                 启动、提醒、缓存队列与平台返回行为
+│     ├─ splash.js              开屏选择、预览和本机图片存储
 │     ├─ renderer/              列表、详情、表单、设置、新番表模板
 │     ├─ events/                对应页面的交互与事件绑定
 │     ├─ store.js               应用状态、增删改和设置
@@ -146,7 +160,7 @@ anima-list/
 
 新番表使用 [bangumi-data](https://github.com/bangumi-data/bangumi-data)（CC BY 4.0）辅助映射 Bangumi ID 和别名，未匹配时优先使用 yuc 日文标题搜索 Bangumi，中文标题兜底，以 Bangumi ID 和作品关联信息去重。yuc 季度页从 `201910` 起支持，早于 2019 年秋季显示“无数据”。
 
-Bangumi 请求按设置选择直连或代理优先，失败后尝试另一条路径。yuc 在 Electron 中由主进程读取固定季度页；Web/移动端先尝试直连，失败时使用腾讯云代理。当前 Electron/SCF 抓取实现使用固定 `yuc.wiki` 主机的 HTTP 页面，客户端与云代理之间使用 HTTPS。
+Bangumi API 和封面优先直连，仅在直连超时后尝试代理。yuc 在 Electron 中由主进程读取固定季度页；Web/移动端先尝试直连，失败时使用腾讯云代理。当前 Electron/SCF 抓取实现使用固定 `yuc.wiki` 主机的 HTTP 页面，客户端与云代理之间使用 HTTPS。
 
 哔哩哔哩导入参考 [AniLog](https://github.com/damageee/AniLog) 的 UID 分页和动画筛选方式。入口在 `www/js/events/bilibili.js`，解析及去重在 `www/js/bilibili.js`。`www/js/bili-match.js` 先从 bangumi-data 的季度数据按 `media_id` 查唯一映射，未命中时读取 B 站媒体页的 `mediaInfo.origin_name`，通过 [OpenCC](https://github.com/nk2028/opencc-js) 辅助简繁转换。`www/js/events/bili-review.js` 处理手动匹配。Electron 和 Android 通过本机网络接口读取，Web 需使用随包的本地服务或 Vite；纯静态托管时可粘贴追番 JSON。
 
@@ -172,6 +186,7 @@ Vite 默认地址为 `http://localhost:5173`。
 | `npm run check` | 源码检查、自动化测试、Web 构建和构建产物检查 |
 | `npm run build` | 将共享前端构建到 `dist/` |
 | `npm run desktop` | 构建并启动 Electron |
+| `npm run icons` | 从 `www/logo.svg` 生成 Windows、网页及 Android 多尺寸图标 |
 | `npm run desktop:preview` | 生成 Windows 免安装目录 `Anima List/` |
 | `npm run desktop:installer` | 生成 Windows NSIS 安装程序 |
 | `npm run sync` | 构建前端并同步到 Capacitor 原生工程 |

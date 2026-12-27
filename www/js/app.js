@@ -1,3 +1,4 @@
+import { displayStartup } from './splash.js';
 import { notifyDue } from './updates.js';
 import { initializeVault, vaultLibrary } from './vault.js';
 import { normalizeAnimeRecord } from './data.js';
@@ -72,6 +73,7 @@ async function start() {
         if (!document.hidden) { tick(); scheduleAutoSync(); }
     });
 }
+void displayStartup(document.getElementById('splashScreen'));
 void start();
 
 window.addEventListener('storage-error', () => {

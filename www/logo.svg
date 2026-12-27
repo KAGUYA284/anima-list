@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="410 410 1228 1228" width="1228" height="1228">
+  <title>Anima List</title>
+  <defs>
+    <linearGradient id="pink" x2=".6" y2="1">
+      <stop stop-color="#ffb0c2"/><stop offset="1" stop-color="#ffb9c7"/>
+    </linearGradient>
+    <path id="tv" d="M648 781V758A77 77 0 0 1 725 681H1323A77 77 0 0 1 1400 758V781M1400 1028V1362A76 76 0 0 1 1324 1438H724A76 76 0 0 1 648 1362V1028"/>
+    <path id="antenna" d="M908 558L1015 680H1033L1140 558"/>
+    <path id="letters" d="M571 1011L645 819L719 1011M598 964H693
+      M791 1011V842Q791 835 797 842L913 1008Q920 1017 920 1006V842
+      M1006 841V1011
+      M1093 1011V842Q1093 833 1100 840L1175 966L1249 840Q1257 834 1257 843V1011
+      M1329 1011L1397 841Q1402 834 1408 842L1477 1011M1356 964H1449
+      M760 1103V1264Q760 1271 767 1271H854M926 1103V1271
+      M1107 1117C1079 1090 1006 1092 1008 1146C1010 1198 1118 1172 1114 1234C1112 1283 1042 1286 1005 1253
+      M1171 1103H1295M1233 1105V1271"/>
+    <path id="plus" d="M1341 1275V1325M1317 1300H1366M1391 1272L1411 1260V1336"/>
+    <path id="tick" d="M1253 1208L1276 1231L1329 1176"/>
+    <path id="ears" d="M578 908C559 862 561 817 576 795Q599 797 622 817Q645 807 668 817Q692 797 714 795C728 821 731 858 712 908"/>
+  </defs>
+  <rect id="tile" x="410" y="410" width="1228" height="1228" rx="276" fill="url(#pink)"/>
+  <g fill="none" stroke-linejoin="round" stroke-linecap="round" stroke="#e55c7c">
+    <use xlink:href="#antenna" stroke-width="53"/>
+    <use xlink:href="#tv" stroke-width="55" stroke-linecap="butt"/>
+    <use xlink:href="#tv" stroke="white" stroke-width="24" stroke-linecap="butt"/>
+    <use xlink:href="#antenna" stroke="white" stroke-width="21"/>
+    <path d="M753 740Q757 764 778 767Q757 770 753 794Q749 770 728 767Q749 764 753 740" stroke="white" stroke-width="6" fill="white"/>
+    <path fill="#e55c7c" stroke-width="16" d="M904 1394Q928 1394 928 1418H880V1394Z"/>
+    <path fill="white" stroke-width="16" d="M786 1511V1422Q786 1394 812 1394H905Q892 1401 892 1423V1511L839 1480Z"/>
+    <use xlink:href="#letters" stroke-width="76"/>
+    <use xlink:href="#letters" stroke="white" stroke-width="44"/>
+    <use xlink:href="#ears" fill="white" stroke-width="16"/>
+    <path fill="white" stroke="none" d="M586 900H704L681 978H609Z"/>
+    <path fill="#ffb4c4" stroke="none" d="M584 821Q595 823 612 842L593 889Q579 857 584 821M706 821Q695 823 678 842L697 889Q711 857 706 821"/>
+    <path fill="#e55c7c" stroke-width="8" d="M626 898Q626 890 635 895L672 917Q681 923 672 928L635 950Q626 955 626 946Z"/>
+    <use xlink:href="#tick" stroke-width="51"/>
+    <use xlink:href="#tick" stroke="white" stroke-width="20"/>
+    <use xlink:href="#plus" stroke="white" stroke-width="78"/>
+    <use xlink:href="#plus" stroke-width="47"/>
+    <use xlink:href="#plus" stroke="white" stroke-width="17"/>
+  </g>
+</svg>

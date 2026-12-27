@@ -56,9 +56,7 @@ if (!indexHtml.includes('__animeTrackerStartupFailed') || !indexHtml.includes('o
 if (!appEntry.includes('window.__animeTrackerReady?.()')) {
     throw new Error('应用入口未在完成首次渲染后关闭启动页');
 }
-if (!webSource.includes('代理\n') && !webSource.includes('代理\r\n')) {
-    throw new Error('代理按钮必须显示为“代理”');
-}
+if (webSource.includes('data-api=')) throw new Error('设置不再允许切换 API 接口');
 if (!electronMain.includes('contextIsolation: true') || !electronMain.includes('nodeIntegration: false') || !electronMain.includes('sandbox: true')) {
     throw new Error('Electron 便携版必须启用隔离渲染安全配置');
 }
@@ -82,9 +80,6 @@ if (/\?\.(?!\.)|\?\?|\.at\(|\.matchAll\(/.test(proxySource)) {
 }
 if (!proxySource.includes('proxyBangumiSearch') || !proxySource.includes('legacy-search')) {
     throw new Error('SCF 代理缺少 Bangumi 搜索 5xx 降级路径');
-}
-if (!webSource.includes('getBangumiEndpointOrder') || !webSource.includes('[API_PROXIES.direct, API_PROXIES.proxy1]')) {
-    throw new Error('Bangumi 数据请求缺少直连/代理双向自动降级');
 }
 if (!webSource.includes("listStyle: 'cover'") || !webSource.includes('showAnimeDetails: true')) {
     throw new Error('设置缺少默认封面模式或番剧具体信息开关');

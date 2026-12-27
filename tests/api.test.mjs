@@ -8,12 +8,12 @@ globalThis.localStorage = {
 };
 
 const {
-    apiFetch, getBangumiEndpointOrder, getBangumiImageUrl, getBangumiSubject, resolveBangumiImageUrl,
+    apiFetch, fetchBangumiImageBlob, getBangumiImageUrl, getBangumiSubject,
     searchBangumi, searchBangumiForYuc, selectBangumiMatch,
 } = await import('../www/js/api.js');
 const { applyImportedEnrichment, fillMissingAnimeFields } = await import('../www/js/import-enrichment.js');
 
-test('Bangumi images use the image proxy only in proxy mode', () => {
+test('Bangumi image URLs are direct by default and only allow the Bangumi CDN proxy', () => {
     const image = 'https://lain.bgm.tv/r/800/pic/cover/l/example.jpg';
     assert.equal(getBangumiImageUrl(image, 'direct'), image);
     assert.equal(
@@ -24,23 +24,25 @@ test('Bangumi images use the image proxy only in proxy mode', () => {
     assert.equal(getBangumiImageUrl('javascript:alert(1)', 'proxy1'), '');
 });
 
-test('Bangumi endpoint order follows the selected connection mode', () => {
-    assert.deepEqual(getBangumiEndpointOrder('direct'), [
-        'https://api.bgm.tv',
-        'https://1449216768-89tlli7yzj.ap-hongkong.tencentscf.com',
-    ]);
-    assert.deepEqual(getBangumiEndpointOrder('proxy1'), [
-        'https://1449216768-89tlli7yzj.ap-hongkong.tencentscf.com',
-        'https://api.bgm.tv',
-    ]);
+test('直连返回 HTTP 错误、取消或网络错误时不使用代理', async () => {
+    for (const response of [new Response('{}',{status:502}), new DOMException('cancelled','AbortError'),new TypeError('offline')]) {
+        const urls = [];
+        globalThis.fetch = async url => {
+            urls.push(url);
+            if (response instanceof Error) throw response;
+            return response;
+        };
+        await assert.rejects(searchBangumi('请求失败'));
+        assert.deepEqual(urls,['https://api.bgm.tv/v0/search/subjects']);
+    }
 });
 
-test('direct Bangumi search automatically falls back to the proxy', async () => {
+test('直连超时才转发到代理', async () => {
     const urls = [];
     globalThis.fetch = async url => {
         urls.push(String(url));
         if (String(url).startsWith('https://api.bgm.tv')) {
-            return new Response('{}', { status: 502 });
+            throw new DOMException('请求超时','TimeoutError');
         }
         return new Response(JSON.stringify({
             data: [{ id: 42, type: 2, name: 'Fallback', name_cn: '代理降级成功' }],
@@ -52,7 +54,7 @@ test('direct Bangumi search automatically falls back to the proxy', async () => 
     assert.ok(urls.at(-1).startsWith('https://1449216768-89tlli7yzj.ap-hongkong.tencentscf.com'));
 });
 
-test('proxy-first Yuc search automatically falls back to direct Bangumi', async () => {
+test('新番表也优先直连 Bangumi', async () => {
     const urls = [];
     globalThis.fetch = async url => {
         urls.push(String(url));
@@ -67,32 +69,20 @@ test('proxy-first Yuc search automatically falls back to direct Bangumi', async 
         title: '目标作品', titleCn: '目标作品', titleJp: '対象作品', schedule: { airDate: '2026-10-03' },
     });
     assert.equal(match.id, 84);
-    assert.ok(urls[0].startsWith('https://1449216768-89tlli7yzj.ap-hongkong.tencentscf.com'));
-    assert.ok(urls.at(-1).startsWith('https://api.bgm.tv'));
+    assert.deepEqual(urls,['https://api.bgm.tv/v0/search/subjects']);
 });
 
-test('SCF Base64 image responses are decoded into Blob URLs', async () => {
-    const originalCreateObjectURL = URL.createObjectURL;
-    let capturedBlob;
-    URL.createObjectURL = blob => {
-        capturedBlob = blob;
-        return 'blob:test-image';
+test('图片直连超时后仅调用一次代理，解码 Base64',async () => {
+    const urls = [];
+    const image = 'https://lain.bgm.tv/r/800/pic/cover/l/proxy-base64-test.jpg';
+    globalThis.fetch = async url => {
+        urls.push(url);
+        if (url === image) throw new DOMException('超时','TimeoutError');
+        return new Response('aGVsbG8=',{headers:{'Content-Type':'application/json,image/jpeg'}});
     };
-    globalThis.fetch = async () => new Response('aGVsbG8=', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json,image/jpeg' },
-    });
-    try {
-        const result = await resolveBangumiImageUrl(
-            'https://lain.bgm.tv/r/800/pic/cover/l/proxy-base64-test.jpg',
-            'proxy1',
-        );
-        assert.equal(result, 'blob:test-image');
-        assert.equal(capturedBlob.type, 'image/jpeg');
-        assert.equal(await capturedBlob.text(), 'hello');
-    } finally {
-        URL.createObjectURL = originalCreateObjectURL;
-    }
+    const blob = await fetchBangumiImageBlob(image);
+    assert.equal(await blob.text(),'hello');
+    assert.deepEqual(urls,[image,getBangumiImageUrl(image,'proxy1')]);
 });
 
 test('apiFetch retries a transient response and parses the successful response', async () => {

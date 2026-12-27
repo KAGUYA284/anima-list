@@ -12,8 +12,8 @@
     <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
-        <item name="android:background">#f8f9fb</item>
-        <item name="android:windowBackground">#f8f9fb</item>
+        <item name="android:background">#ffb2c0</item>
+        <item name="android:windowBackground">#ffb2c0</item>
         <!-- 全屏沉浸式：状态栏透明，App内容延伸至状态栏区域，由Web层处理安全区域 -->
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
@@ -21,6 +21,6 @@
 
 
     <style name="AppTheme.NoActionBarLaunch" parent="AppTheme.NoActionBar">
-        <item name="android:windowBackground">#f8f9fb</item>
+        <item name="android:windowBackground">#ffb2c0</item>
     </style>
 </resources>

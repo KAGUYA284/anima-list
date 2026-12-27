@@ -12,6 +12,7 @@ import { checkRelease } from '../updates.js';
 import { doExportFile, buildExportFilter } from './io.js';
 import { shouldRenderSyncConflictPanel } from '../sync-core.js';
 import { metadataStatus, startMetadataJob } from '../metadata-job.js';
+import { openSplashSettings } from '../splash.js';
 import { openUserGuide } from '../user-guide.js';
 import {
     getStoredUser, manualBusy, saveManualArchive, restoreManualArchive,
@@ -23,6 +24,7 @@ import { detailOrder } from '../detail-order.js';
 
 /** 绑定设置页事件 */
 export function attachSettingsEvents() {
+    document.getElementById('splashSettings').onclick = openSplashSettings;
     const rows = document.getElementById('detailOrder');
     const saveOrder = order => {
         updateSettings({ detailOrder: order }, { render: false });
@@ -103,16 +105,6 @@ export function attachSettingsEvents() {
         });
     });
 
-    // API 接口选择切换
-    document.querySelectorAll('.toggle-btn[data-api]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const endpoint = btn.dataset.api;
-            if (endpoint !== state.settings.apiEndpoint) {
-                updateSettings({ apiEndpoint: endpoint });
-            }
-        });
-    });
-
     document.querySelectorAll('.toggle-btn[data-list-order]').forEach(btn => {
         btn.addEventListener('click', () => {
             const listOrder = btn.dataset.listOrder === 'update' ? 'update' : 'time';
@@ -125,11 +117,12 @@ export function attachSettingsEvents() {
             if (updateOrderStart !== state.settings.updateOrderStart) updateSettings({ updateOrderStart });
         });
     });
-    document.getElementById('listOrderInfoBtn')?.addEventListener('click', event => {
-        const help = document.getElementById('listOrderHelp');
-        if (!help) return;
-        help.hidden = !help.hidden;
-        event.currentTarget.setAttribute('aria-expanded', String(!help.hidden));
+    document.querySelectorAll('.settings-info-button').forEach(button => {
+        button.onclick = () => {
+            const help = document.getElementById(button.getAttribute('aria-controls'));
+            help.hidden = !help.hidden;
+            button.setAttribute('aria-expanded',String(!help.hidden));
+        };
     });
 
     document.querySelectorAll('.toggle-btn[data-anime-details]').forEach(btn => {

@@ -11,7 +11,6 @@ export const DEFAULT_SETTINGS = {
     detailOrder: detailOrder(),
     listStyle: 'cover',
     darkMode: false,
-    apiEndpoint: 'direct',
     showAnimeDetails: true,
     listOrder: 'time',
     updateOrderStart: 'yesterday',
@@ -24,7 +23,7 @@ export const DEFAULT_SETTINGS = {
     desktopAlerts: false,
 };
 
-const { updateSource: _legacyUpdateSource, syncApiUrl: _legacySyncApiUrl, ...storedSettings } = loadSettings();
+const { apiEndpoint: _legacyEndpoint, updateSource: _legacyUpdateSource, syncApiUrl: _legacySyncApiUrl, ...storedSettings } = loadSettings();
 
 let renderCallback = () => {};
 const pendingDeletions = new Map();

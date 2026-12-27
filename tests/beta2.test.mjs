@@ -129,12 +129,74 @@ test('详情导航：新作品置顶，更新进度不重置，返回保留原�
 test('设置：云端操作名称和资料更新的左右布局', () => withUi(async get => {
     localStorage.setItem('ANIMA_AUTH_USER', JSON.stringify({id:'demo',email:'demo@example.org'}));
     store.setState({currentPage:'settings'});
+    assert.equal(get('[data-api]'),null);
+    assert.equal(get('.operation-backups').open,false);
+    get('.operation-backups summary').click();
+    assert.equal(get('.operation-backups').open,true);
+    for (const button of document.querySelectorAll('.settings-info-button')) {
+        const note = document.getElementById(button.getAttribute('aria-controls'));
+        assert.ok(note.hidden);
+        button.click();
+        assert.equal(button.getAttribute('aria-expanded'),'true');
+        assert.equal(note.hidden,false);
+        button.click();
+        assert.ok(note.hidden);
+    }
+    assert.ok(get('#syncNote').hidden && get('#manualNote').hidden && get('#autoNote').hidden);
     assert.equal(get('#manualRestoreBtn').textContent,'恢复手动存档');
     assert.equal(get('#syncLogoutBtn').textContent,'退出登录');
     assert.doesNotMatch(get('.settings-page').textContent,/不含封面和资料/);
     const row = get('#refreshAnimeMetadataBtn').closest('.settings-row');
     assert.equal(row.querySelector('.settings-label').textContent,'更新番剧信息');
     assert.equal(row.querySelectorAll('button').length,1);
+}));
+
+test('开屏：移动与桌面默认图、空列表、上传校验、番剧封面离线保存、恢复默认', () => withUi(async (get,window) => {
+    const {defaultSplash,displayStartup} = await import('../www/js/splash.js');
+    assert.match(defaultSplash('android',false),/start-android/);
+    assert.match(defaultSplash('web',true),/start-android/);
+    window.animaListDesktop = {};
+    assert.match(defaultSplash('web',true),/start-pc/);
+    const {IDBFactory} = await import('fake-indexeddb');
+    const old = {indexedDB:globalThis.indexedDB,createImageBitmap:globalThis.createImageBitmap};
+    globalThis.indexedDB = new IDBFactory();
+    globalThis.createImageBitmap = async () => ({width:1200,height:1600,close(){}});
+    window.HTMLCanvasElement.prototype.getContext = () => ({drawImage(){}});
+    window.HTMLCanvasElement.prototype.toBlob = cb => cb(new Blob(['picture'],{type:'image/webp'}));
+    const open = () => get('#splashSettings').click();
+    const frame = get('#splashScreen');
+    try {
+        open();
+        get('[data-library]').click();
+        assert.match(get('[data-empty]').textContent,/番剧库为空/);
+        const input = get('.splash-editor [type=file]');
+        Object.defineProperty(input,'files',{value:[new Blob(['text'],{type:'text/plain'})],configurable:true});
+        await input.onchange();
+        assert.ok(get('[data-save]').disabled);
+        Object.defineProperty(input,'files',{value:[new Blob(['photo'],{type:'image/png'})]});
+        await input.onchange();
+        await get('[data-save]').onclick();
+        await displayStartup(frame);
+        assert.match(frame.querySelector('img').src,/^blob:/);
+        const record = normalizeAnimeRecord({title:'封面测试',id:'cover',metadata:{coverUrl:'https://lain.bgm.tv/pic/cover/l/example.jpg'}});
+        store.setState({animeList:[record]});
+        globalThis.fetch = async () => new Response(new Uint8Array([255,216,255,224]),{headers:{'content-type':'image/jpeg'}});
+        open();
+        get('[data-library]').click();
+        const select = get('[data-picker] select');
+        select.value = 'cover';
+        await select.onchange();
+        assert.match(get('.splash-editor [role=status]').textContent,/封面测试/);
+        await get('[data-save]').onclick();
+        globalThis.fetch = async () => {throw Error('offline');};
+        await displayStartup(frame);
+        assert.match(frame.querySelector('img').src,/^blob:/);
+        open();
+        await get('[data-reset]').onclick();
+        await get('[data-save]').onclick();
+        await displayStartup(frame);
+        assert.match(frame.querySelector('img').src,/start-pc/);
+    } finally { Object.assign(globalThis,old); }
 }));
 
 test('JSON 导入：取消或全未匹配不落库，只在确认后保存已匹配作品和集评', () => withUi(async get => {
